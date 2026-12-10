@@ -18,18 +18,12 @@ import {
   Download,
   Settings,
   X,
-  Sliders,
-  Lock,
-  KeyRound,
   Eye,
   EyeOff,
   LogOut,
-  ShieldCheck,
   Pencil,
-  ArrowUpDown,
-  Globe,
-  Sparkles,
-  RefreshCw
+  RefreshCw,
+  Nfc
 } from 'lucide-react';
 
 interface RedirectItem {
@@ -301,12 +295,12 @@ export default function App() {
 
       if (syncedToSupabase || syncedToServer) {
         applyRedirectData(itemsToSync);
-        showToast(`Synkroniserte ${itemsToSync.length} kort til skyen!`);
+        showToast(`Lastet opp ${itemsToSync.length} kort`);
       } else {
-        showToast('Kunne ikke synkronisere til server');
+        showToast('Fikk ikke lastet opp kortene');
       }
     } catch (e) {
-      showToast('Nettverksfeil ved synkronisering');
+      showToast('Fikk ikke kontakt med serveren');
     } finally {
       setIsSyncing(false);
     }
@@ -450,10 +444,10 @@ export default function App() {
     if (selectedForCard) {
       const targetUrl = buildFullUrl(selectedForCard.id);
       QRCode.toDataURL(targetUrl, {
-        width: 320,
-        margin: 2,
+        width: 1024,
+        margin: 4,
         color: {
-          dark: '#0f172a',
+          dark: '#000000',
           light: '#ffffff'
         }
       }).then(dataUri => {
@@ -532,7 +526,7 @@ export default function App() {
         ...updated[existingIdx],
         google_url: url
       };
-      showToast(`Oppdaterte lenke for "${slug}"`);
+      showToast(`Ny adresse lagret for ${slug}`);
     } else {
       const newItem: RedirectItem = {
         id: slug,
@@ -541,7 +535,7 @@ export default function App() {
         created_at: new Date().toISOString()
       };
       updated = [newItem, ...redirects];
-      showToast(`Opprettet og lagret "${slug}" for alle telefoner!`);
+      showToast(`La til ${slug}`);
       setSelectedForCard(newItem);
     }
 
@@ -556,7 +550,7 @@ export default function App() {
   };
 
   const handleDelete = async (id: string) => {
-    if (confirm(`Er du sikker på at du vil slette omdirigeringen for "${id}"?`)) {
+    if (confirm(`Slette ${id}? Brikker med denne lenken slutter å virke.`)) {
       // 1. Slett fra felles server
       try {
         await fetch(`/api/redirects/${encodeURIComponent(id)}`, {
@@ -581,9 +575,11 @@ export default function App() {
       if (selectedForCard?.id === id) {
         setSelectedForCard(updated[0] || null);
       }
-      showToast(`Slettet "${id}"`);
+      showToast(`Slettet ${id}`);
       await loadLiveRedirects();
+      return true;
     }
+    return false;
   };
 
   const openEditModal = (item: RedirectItem) => {
@@ -701,7 +697,7 @@ export default function App() {
     const url = buildFullUrl(id);
     navigator.clipboard.writeText(url).then(() => {
       setIsCopiedId(id);
-      showToast(`Kopierte: ${url}`);
+      showToast(`Kopierte ${url}`);
       setTimeout(() => setIsCopiedId(null), 2000);
     });
   };
@@ -725,7 +721,7 @@ export default function App() {
       localStorage.setItem('mock_redirects', JSON.stringify(updated));
     } catch (err) {}
 
-    showToast(`Tester omdirigering for "${item.id}" (klikk registrert)`);
+    showToast(`Testet ${item.id}`);
 
     // 3. Last ferske data fra Supabase etter at r.html har fullført omdirigeringen
     setTimeout(() => {
@@ -748,7 +744,7 @@ export default function App() {
       localStorage.removeItem('custom_domain');
     }
     setIsSettingsOpen(false);
-    showToast('Innstillinger lagret!');
+    showToast('Innstillinger lagret');
     loadLiveRedirects();
   };
 
@@ -770,7 +766,7 @@ export default function App() {
       setIsUnlocked(true);
       setPasswordError(false);
       setEnteredPassword('');
-      showToast('Logget inn!');
+      showToast('Logget inn');
       loadLiveRedirects();
     } else {
       setPasswordError(true);
@@ -784,7 +780,7 @@ export default function App() {
       await client?.auth.signOut();
     } catch (e) {}
     setIsUnlocked(false);
-    showToast('Logget ut.');
+    showToast('Logget ut');
   };
 
   const simulateNfcTap = async () => {
@@ -814,7 +810,7 @@ export default function App() {
         localStorage.setItem('mock_redirects', JSON.stringify(updated));
       } catch (e) {}
       setIsSimulatingNfc(false);
-      showToast(`NFC-kort registrert! Videresender til: ${selectedForCard.google_url}`);
+      showToast(`Testtrykk registrert for ${selectedForCard.id}`);
       window.open(selectedForCard.google_url, '_blank');
       loadLiveRedirects();
     }, 700);
@@ -842,862 +838,489 @@ export default function App() {
   const totalClicks = redirects.reduce((sum, item) => sum + (item.clicks || 0), 0);
   const mostPopular = [...redirects].sort((a, b) => b.clicks - a.clicks)[0];
 
-  // 1. NFC / QR Omdirigering for besøkende (?id=... eller ?slug=...)
+  const displayName = (id: string) => {
+    const words = id.replace(/[-_]+/g, ' ').trim();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  };
+
+  const shortUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/, '');
+
+  const btn = 'inline-flex items-center justify-center gap-1.5 rounded-md text-sm font-medium transition-colors min-h-11 sm:min-h-9 px-3 cursor-pointer disabled:opacity-50 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
+  const btnPrimary = `${btn} bg-ink text-surface hover:bg-ink/85`;
+  const btnSecondary = `${btn} border border-line bg-surface text-ink hover:bg-hover`;
+  const btnGhost = `${btn} text-muted hover:text-ink hover:bg-hover`;
+  const btnDanger = `${btn} text-danger hover:bg-danger/10`;
+  const inputCls = 'w-full rounded-md border border-line bg-surface px-3 py-2 text-base sm:text-sm text-ink placeholder:text-subtle focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 min-h-11 sm:min-h-10';
+  const labelCls = 'block text-sm font-medium text-ink mb-1.5';
+
+  const toast = toastMessage && (
+    <div role="status" className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 z-50 sm:max-w-sm rounded-md bg-ink text-surface px-4 py-3 text-sm shadow-lg flex items-start gap-2">
+      <Check className="w-4 h-4 mt-0.5 shrink-0" />
+      <span className="break-words min-w-0">{toastMessage}</span>
+    </div>
+  );
+
+  const urlPresets = (set: (v: string) => void) => (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <span className="text-subtle">Fyll inn:</span>
+      <button type="button" onClick={() => set('https://search.google.com/local/writereview?placeid=')} className="text-accent hover:underline cursor-pointer">
+        Google-anmeldelse (Place ID)
+      </button>
+      <button type="button" onClick={() => set('https://maps.app.goo.gl/')} className="text-accent hover:underline cursor-pointer">
+        Google Maps
+      </button>
+      <button type="button" onClick={() => set('https://instagram.com/')} className="text-accent hover:underline cursor-pointer">
+        Instagram
+      </button>
+    </div>
+  );
+
+  // 1. Videresending for besøkende (?id=... eller ?slug=...)
   if (redirectParamId) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 font-sans flex items-center justify-center p-4 relative overflow-hidden">
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="min-h-screen bg-page text-ink flex items-center justify-center p-6">
+        <div className="w-full max-w-xs text-center" aria-live="polite">
+          {redirectStatus === 'loading' && (
+            <>
+              <div className="w-8 h-8 border-2 border-line border-t-ink rounded-full animate-spin mx-auto motion-reduce:animate-none" />
+              <p className="mt-4 text-muted">Sender deg videre …</p>
+            </>
+          )}
 
-        {redirectStatus === 'loading' && (
-          <div className="relative bg-slate-900/95 border border-slate-800 rounded-2xl p-6 sm:p-8 max-w-sm w-full text-center space-y-4 shadow-2xl backdrop-blur-xl">
-            <div className="w-12 h-12 border-3 border-sky-500/30 border-t-sky-500 rounded-full animate-spin mx-auto" />
-            <h2 className="text-lg font-bold text-white tracking-tight">Kobler til omdirigering...</h2>
-            <p className="text-xs text-slate-400">
-              Videresender deg til Google Maps for <span className="text-sky-300 font-mono font-medium">{redirectParamId}</span>
-            </p>
-          </div>
-        )}
-
-        {redirectStatus === 'success' && (
-          <div className="relative bg-slate-900/95 border border-slate-800 rounded-2xl p-6 sm:p-8 max-w-md w-full text-center space-y-5 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-200">
-            <div className="w-14 h-14 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 rounded-2xl flex items-center justify-center mx-auto text-2xl font-bold shadow-lg shadow-emerald-500/10">
-              <Check className="w-7 h-7" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-white tracking-tight">Omdirigert til Google Maps</h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Kortet for <span className="text-sky-300 font-mono font-medium">{redirectParamId}</span> er aktivert.
-              </p>
-            </div>
-
-            <div className="space-y-2.5 pt-2">
+          {redirectStatus === 'success' && (
+            <>
+              <h1 className="text-xl font-semibold">Siden åpnes nå</h1>
+              <p className="mt-2 text-muted">Åpnet den seg ikke? Trykk på knappen.</p>
+              <a href={redirectTargetUrl} className={`${btnPrimary} w-full mt-6 min-h-12`}>
+                Åpne siden
+              </a>
               <button
                 type="button"
                 onClick={() => {
                   try { window.close(); } catch (e) {}
-                  try { self.close(); } catch (e) {}
-                  try { window.open('', '_self', ''); window.close(); } catch (e) {}
                   if (window.history.length > 1) {
                     try { window.history.back(); } catch (e) {}
                   }
                 }}
-                className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-bold text-sm rounded-xl transition shadow-lg shadow-emerald-600/25 cursor-pointer min-h-[46px]"
+                className={`${btnGhost} w-full mt-2 min-h-12`}
               >
-                Lukk denne fanen
+                Lukk fanen
               </button>
-              <a
-                href={redirectTargetUrl}
-                className="block w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition text-center min-h-[40px] flex items-center justify-center"
-              >
-                Åpne i Google Maps igjen
-              </a>
-            </div>
-            <p className="text-[11px] text-slate-500">
-              Du kan nå trygt lukke denne fanen på telefonen din.
-            </p>
-          </div>
-        )}
+            </>
+          )}
 
-        {redirectStatus === 'not_found' && (
-          <div className="relative bg-slate-900/95 border border-slate-800 rounded-2xl p-6 sm:p-8 max-w-sm w-full text-center space-y-4 shadow-2xl backdrop-blur-xl">
-            <div className="w-12 h-12 bg-amber-500/15 border border-amber-500/30 text-amber-400 rounded-2xl flex items-center justify-center mx-auto text-xl font-bold">
-              !
-            </div>
-            <h2 className="text-lg font-bold text-white tracking-tight">Kort ikke funnet</h2>
-            <p className="text-xs text-slate-400">
-              Fant ingen registrert omdirigering for ID: <code className="text-amber-300 font-mono">{redirectParamId}</code>.
-            </p>
-            <p className="text-[11px] text-slate-500">
-              Sjekk at kortet er registrert og lagret i kontrollpanelet.
-            </p>
-          </div>
-        )}
+          {redirectStatus === 'not_found' && (
+            <>
+              <h1 className="text-xl font-semibold">Dette kortet er ikke i bruk</h1>
+              <p className="mt-2 text-muted">Si gjerne fra til de ansatte.</p>
+            </>
+          )}
+        </div>
       </div>
     );
   }
 
   if (!isUnlocked) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 font-sans flex items-center justify-center p-4 relative overflow-hidden">
-        {/* Toast Notification */}
-        {toastMessage && (
-          <div className="fixed bottom-6 right-6 z-50 bg-sky-600 text-white px-5 py-3 rounded-lg shadow-xl font-medium text-sm flex items-center gap-2 animate-bounce">
-            <Check className="w-4 h-4" />
-            <span>{toastMessage}</span>
-          </div>
-        )}
+      <div className="min-h-screen bg-page text-ink flex flex-col">
+        {toast}
+        <main className="flex-1 flex items-center justify-center p-5">
+          <div className="w-full max-w-sm">
+            <p className="text-sm font-semibold text-muted">ReviewRedirect</p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight">Logg inn</h1>
+            <p className="mt-2 text-muted">Bruk admin-kontoen din for å styre kortene.</p>
 
-        {/* Bakgrunnsdekor */}
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-sky-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-1/4 left-1/3 w-80 h-80 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative w-full max-w-sm sm:max-w-md bg-slate-900/95 border border-slate-800 rounded-2xl p-5 sm:p-7 shadow-2xl backdrop-blur-xl space-y-5 sm:space-y-6">
-          <div className="text-center space-y-2">
-            <div className="w-12 h-12 rounded-2xl bg-sky-500/15 border border-sky-500/30 text-sky-400 flex items-center justify-center mx-auto shadow-lg shadow-sky-500/10">
-              <Lock className="w-6 h-6" />
-            </div>
-            <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight">Privat Administrasjon</h1>
-            <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
-              Logg inn med admin-brukeren din i Supabase for å åpne kontrollpanelet.
-            </p>
-          </div>
-
-          <form onSubmit={handleUnlock} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">E-post</label>
-              <input
-                type="email"
-                value={enteredEmail}
-                onChange={(e) => {
-                  setEnteredEmail(e.target.value);
-                  setPasswordError(false);
-                }}
-                autoFocus
-                autoComplete="username"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder="din@epost.no"
-                required
-                className="w-full bg-slate-950 border border-slate-700/80 rounded-xl px-4 py-3 text-base sm:text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500 transition min-h-[46px]"
-              />
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-semibold text-slate-300">Passord</label>
-              </div>
-              <div className="relative">
+            <form onSubmit={handleUnlock} className="mt-8 space-y-5">
+              <div>
+                <label htmlFor="login-email" className={labelCls}>E-post</label>
                 <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={enteredPassword}
+                  id="login-email"
+                  type="email"
+                  value={enteredEmail}
                   onChange={(e) => {
-                    setEnteredPassword(e.target.value);
+                    setEnteredEmail(e.target.value);
                     setPasswordError(false);
                   }}
-                  autoComplete="current-password"
+                  autoFocus
+                  autoComplete="username"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  placeholder="Skriv inn passord..."
                   required
-                  className={`w-full bg-slate-950 border ${
-                    passwordError ? 'border-red-500 ring-2 ring-red-500/20' : 'border-slate-700/80'
-                  } rounded-xl px-4 py-3 text-base sm:text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500 pr-11 transition min-h-[46px]`}
+                  className={inputCls}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition p-1"
-                  title={showPassword ? 'Skjul passord' : 'Vis passord'}
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
               </div>
-              {passwordError && (
-                <p className="text-xs text-red-400 mt-2 flex items-center gap-1.5 animate-shake">
-                  <span>Feil e-post eller passord. Prøv igjen.</span>
-                </p>
-              )}
-            </div>
+              <div>
+                <label htmlFor="login-password" className={labelCls}>Passord</label>
+                <div className="relative">
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    value={enteredPassword}
+                    onChange={(e) => {
+                      setEnteredPassword(e.target.value);
+                      setPasswordError(false);
+                    }}
+                    autoComplete="current-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    required
+                    aria-invalid={passwordError}
+                    className={`${inputCls} pr-12 ${passwordError ? 'border-danger' : ''}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-0 top-0 h-full w-11 flex items-center justify-center text-subtle hover:text-ink cursor-pointer"
+                    aria-label={showPassword ? 'Skjul passord' : 'Vis passord'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {passwordError && (
+                  <p className="text-sm text-danger mt-2" role="alert">Feil e-post eller passord.</p>
+                )}
+              </div>
 
-            <button
-              type="submit"
-              disabled={isLoggingIn}
-              className="w-full py-3.5 disabled:opacity-60 disabled:cursor-wait bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-400 active:from-sky-700 active:to-sky-600 text-white text-sm font-semibold rounded-xl transition shadow-lg shadow-sky-600/25 flex items-center justify-center gap-2 min-h-[46px] cursor-pointer"
-            >
-              <KeyRound className="w-4 h-4" />
-              {isLoggingIn ? 'Logger inn...' : 'Logg inn'}
-            </button>
-          </form>
+              <button type="submit" disabled={isLoggingIn} className={`${btnPrimary} w-full min-h-11`}>
+                {isLoggingIn ? 'Logger inn …' : 'Logg inn'}
+              </button>
+            </form>
 
-          <div className="pt-2 border-t border-slate-800 text-center">
-            <p className="text-[11px] text-slate-500">
-              Kundeomdirigeringer (<code className="text-slate-400 font-mono">r.html?id=...</code>) forblir offentlige uten passord for sømløse NFC-taps.
+            <p className="mt-8 text-sm text-subtle">
+              Kortene på bordene virker uten innlogging.
             </p>
           </div>
-        </div>
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans pb-16">
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-sky-600 text-white px-5 py-3 rounded-lg shadow-xl font-medium text-sm flex items-center gap-2 animate-bounce">
-          <Check className="w-4 h-4" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+    <div className="min-h-screen bg-page text-ink pb-16">
+      {toast}
 
-      {/* Header */}
-      <header className="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-4 flex items-center justify-between gap-2 sm:gap-6">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center font-bold text-base sm:text-lg border border-sky-500/30">
-              ⚡
-            </div>
-            <div className="min-w-0">
-              <h1 className="font-bold text-slate-100 text-sm sm:text-lg leading-tight tracking-tight truncate">
-                <span className="sm:hidden">NFC & QR</span>
-                <span className="hidden sm:inline">NFC & QR Redirect Engine</span>
-              </h1>
-              <div className="text-[10px] sm:text-xs text-slate-400 flex items-center gap-1.5 mt-0.5 truncate">
-                <span className="hidden xs:inline">Felles Server</span>
-                <span className="hidden xs:inline">·</span>
-                <span className="text-emerald-400 font-medium flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block animate-pulse"></span>
-                  Aktiv for alle enheter
-                </span>
-              </div>
-            </div>
+      <header className="bg-surface border-b border-line sticky top-0 z-40">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 sm:gap-6 min-w-0">
+            <span className="font-semibold tracking-tight whitespace-nowrap">ReviewRedirect</span>
+            <nav className="flex items-center gap-1 h-14" aria-label="Hovedmeny">
+              {([
+                ['dashboard', 'Kort'],
+                ['nfc', 'QR og trykk'],
+              ] as const).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  onClick={() => setActiveTab(tab)}
+                  aria-current={activeTab === tab ? 'page' : undefined}
+                  className={`h-14 px-2 sm:px-3 text-sm font-medium whitespace-nowrap border-b-2 -mb-px transition-colors cursor-pointer ${
+                    activeTab === tab ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink'
+                  }`}
+                >
+                  {tab === 'nfc' ? (<><span className="sm:hidden">QR</span><span className="hidden sm:inline">{label}</span></>) : label}
+                </button>
+              ))}
+            </nav>
           </div>
 
-          {/* Navigasjon */}
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-            <button
-              onClick={handleSyncLocalToServer}
-              disabled={isSyncing}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 active:bg-slate-600 border border-slate-700/80 text-slate-300 hover:text-white transition flex items-center gap-1.5 text-xs font-semibold min-h-[36px] cursor-pointer"
-              title="Synkroniser og sikkerhetskopier alle kort til felles server"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-sky-400 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span className="hidden md:inline">Synk til server</span>
-            </button>
-
-            <nav className="flex items-center gap-1 p-0.5 sm:p-1 bg-slate-950/70 rounded-xl border border-slate-800/80">
-              <button
-                onClick={() => setActiveTab('dashboard')}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap min-h-[36px] flex items-center ${
-                  activeTab === 'dashboard'
-                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                }`}
-              >
-                Dashboard
-              </button>
-              <button
-                onClick={() => setActiveTab('nfc')}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors whitespace-nowrap min-h-[36px] flex items-center ${
-                  activeTab === 'nfc'
-                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
-                }`}
-              >
-                <span className="sm:hidden">Kort</span>
-                <span className="hidden sm:inline">NFC & QR Generator</span>
-              </button>
-            </nav>
-
-            <button
-              onClick={() => setIsSettingsOpen(true)}
-              className="p-2 sm:p-2.5 rounded-xl bg-slate-800/70 hover:bg-slate-800 active:bg-slate-700 border border-slate-700/60 text-slate-300 hover:text-white transition min-h-[36px] min-w-[36px] flex items-center justify-center cursor-pointer"
-              title="Innstillinger"
-              aria-label="Innstillinger"
-            >
+          <div className="flex items-center gap-1 shrink-0">
+            <button onClick={() => setIsSettingsOpen(true)} className={`${btnGhost} w-11 sm:w-9 px-0`} aria-label="Innstillinger" title="Innstillinger">
               <Settings className="w-4 h-4" />
             </button>
-
-            <button
-              onClick={handleLock}
-              className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-800/70 hover:bg-red-950/40 active:bg-red-950/70 border border-slate-700/60 text-slate-300 hover:text-red-300 hover:border-red-800/50 transition flex items-center gap-1.5 text-xs font-medium min-h-[36px] cursor-pointer"
-              title="Lås dashboard / Logg ut"
-              aria-label="Lås dashboard"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Lås</span>
+            <button onClick={handleLock} className={btnGhost} title="Logg ut">
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Logg ut</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Hovedinnhold */}
-      <main className="max-w-7xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-8">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10">
 
-        {/* TAB 1: DASHBOARD */}
         {activeTab === 'dashboard' && (
-          <div className="space-y-6 sm:space-y-8">
-            {/* Statistikk-oversikt */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-              <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4 sm:p-5">
-                <div className="text-[11px] sm:text-xs text-slate-400 uppercase tracking-wider font-semibold">Aktive Omdirigeringer</div>
-                <div className="text-2xl sm:text-3xl font-bold font-mono text-white mt-1 tabular-nums">
-                  {redirects.length}
+          <div className="space-y-10">
+            <section>
+              <h1 className="text-2xl font-semibold tracking-tight">Kort</h1>
+              <dl className="mt-4 flex flex-wrap gap-x-10 gap-y-4">
+                <div>
+                  <dt className="text-sm text-muted">Kort i bruk</dt>
+                  <dd className="text-2xl font-semibold tabular-nums">{redirects.length}</dd>
                 </div>
-                <div className="text-xs text-slate-500 mt-1 sm:mt-2">Knyttet til NFC & QR-koder</div>
-              </div>
-
-              <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4 sm:p-5">
-                <div className="text-[11px] sm:text-xs text-slate-400 uppercase tracking-wider font-semibold">Totale Omdirigeringer / Klikk</div>
-                <div className="text-2xl sm:text-3xl font-bold font-mono text-sky-400 mt-1 tabular-nums">
-                  {totalClicks}
+                <div>
+                  <dt className="text-sm text-muted">Trykk totalt</dt>
+                  <dd className="text-2xl font-semibold tabular-nums">{totalClicks}</dd>
                 </div>
-                <div className="text-xs text-slate-500 mt-1 sm:mt-2">Registrert automatisk i Supabase</div>
-              </div>
+                {mostPopular && (
+                  <div className="min-w-0">
+                    <dt className="text-sm text-muted">Mest brukt</dt>
+                    <dd className="text-2xl font-semibold truncate">
+                      {displayName(mostPopular.id)} <span className="text-muted font-normal tabular-nums">{mostPopular.clicks}</span>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </section>
 
-              <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4 sm:p-5">
-                <div className="text-[11px] sm:text-xs text-slate-400 uppercase tracking-wider font-semibold">Mest Populære Bedrift</div>
-                <div className="text-lg sm:text-xl font-bold font-mono text-emerald-400 mt-1 truncate">
-                  {mostPopular ? `${mostPopular.id} (${mostPopular.clicks})` : '-'}
-                </div>
-                <div className="text-xs text-slate-500 mt-1 sm:mt-2">Flest Google Review-taps</div>
-              </div>
-            </div>
+            <section aria-labelledby="new-card-heading" className="border-t border-line pt-8">
+              <h2 id="new-card-heading" className="text-lg font-semibold">Nytt kort</h2>
+              <p className="mt-1 text-muted max-w-2xl">
+                Kort-ID-en blir en del av lenken på brikken. Bruk små bokstaver og bindestrek, for eksempel <span className="font-mono text-ink">kafe-hansen-1</span>.
+              </p>
 
-            {/* Skjema for å legge til nye bedrifter */}
-            <section className="bg-slate-900/90 border border-slate-800 rounded-xl sm:rounded-2xl p-4 sm:p-6 shadow-xl">
-              <div className="mb-4 sm:mb-5">
-                <h2 className="text-base sm:text-lg font-bold text-white tracking-tight flex items-center gap-2">
-                  <Plus className="w-5 h-5 text-sky-400" />
-                  Legg til ny bedrift / omdirigering
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                  Knytt en unik NFC/QR-slug (f.eks. <code className="text-sky-300">kafe-hansen</code>) til kundens offisielle Google Review-adresse.
-                </p>
-              </div>
-
-              <form onSubmit={handleSaveRedirect} className="grid grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-4 items-end">
-                <div className="md:col-span-4">
-                  <label htmlFor="form-slug" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Kunde-ID / Slug (f.eks. kafe-hansen)
-                  </label>
+              <form onSubmit={handleSaveRedirect} className="mt-5 grid grid-cols-1 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto] gap-4 items-end">
+                <div>
+                  <label htmlFor="form-slug" className={labelCls}>Kort-ID</label>
                   <input
                     id="form-slug"
                     type="text"
                     value={slugInput}
                     onChange={(e) => setSlugInput(e.target.value)}
-                    placeholder="kafe-hansen"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     required
-                    className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3.5 py-2.5 text-base sm:text-sm text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-sky-500 transition min-h-[44px]"
+                    className={`${inputCls} font-mono`}
                   />
                 </div>
-
-                <div className="md:col-span-6">
-                  <label htmlFor="form-url" className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Google Review URL (eller destinasjonslenke)
-                  </label>
+                <div>
+                  <label htmlFor="form-url" className={labelCls}>Sender til</label>
                   <input
                     id="form-url"
                     type="url"
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
-                    placeholder="https://g.page/r/kafe-hansen/review"
+                    placeholder="https://search.google.com/local/writereview?placeid=…"
                     required
-                    className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3.5 py-2.5 text-base sm:text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500 transition min-h-[44px]"
+                    className={inputCls}
                   />
                 </div>
+                <button type="submit" className={`${btnPrimary} min-h-11 sm:min-h-10`}>
+                  <Plus className="w-4 h-4" />
+                  Legg til kort
+                </button>
 
-                <div className="md:col-span-2">
-                  <button
-                    type="submit"
-                    className="w-full h-[44px] min-h-[44px] bg-sky-600 hover:bg-sky-500 active:bg-sky-700 text-white text-sm font-semibold rounded-lg transition flex items-center justify-center gap-2 shadow-lg shadow-sky-600/20 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Lagre
-                  </button>
-                </div>
-
-                <div className="md:col-span-12 flex flex-wrap items-center gap-1.5 pt-0.5">
-                  <span className="text-[11px] text-slate-400 font-medium">Hurtigeksempler for URL:</span>
-                  <button
-                    type="button"
-                    onClick={() => setUrlInput('https://search.google.com/local/writereview?placeid=DIN_PLACE_ID_HER')}
-                    className="px-2.5 py-1 rounded-md bg-amber-950/40 hover:bg-amber-900/40 text-[11px] text-amber-300 border border-amber-700/50 transition cursor-pointer font-medium"
-                  >
-                    Google WriteReview (Place ID)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUrlInput('https://maps.app.goo.gl/')}
-                    className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition cursor-pointer"
-                  >
-                    Google Maps Review
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUrlInput('https://instagram.com/')}
-                    className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition cursor-pointer"
-                  >
-                    Instagram
-                  </button>
-                </div>
+                <div className="md:col-span-3">{urlPresets(setUrlInput)}</div>
 
                 {slugInput.trim() && redirects.some(r => r.id.toLowerCase() === slugInput.trim().toLowerCase()) && (
-                  <div className="md:col-span-12 text-xs text-amber-300 bg-amber-950/40 border border-amber-800/40 p-2.5 rounded-lg flex items-center gap-2">
-                    <Pencil className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                    <span>
-                      Merk: Kunde-ID «<strong className="text-white font-mono">{slugInput.trim()}</strong>» finnes fra før. Ved å trykke <strong>Lagre</strong> oppdateres destinasjons-URL-en for dette kortet.
-                    </span>
-                  </div>
+                  <p className="md:col-span-3 text-sm text-ink border-l-2 border-warn pl-3">
+                    <span className="font-mono">{slugInput.trim()}</span> finnes fra før. Lagrer du, får det kortet ny adresse.
+                  </p>
                 )}
               </form>
             </section>
 
-            {/* Tabell & Kort-oversikt over omdirigeringer */}
-            <section className="bg-slate-900/90 border border-slate-800 rounded-xl sm:rounded-2xl p-4 sm:p-6 shadow-xl space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
-                      Registrerte NFC-kort & omdirigeringer
-                    </h2>
-                    <span className="text-[11px] font-mono bg-slate-800 text-sky-300 px-2.5 py-0.5 rounded-full border border-slate-700 font-semibold">
-                      {filteredRedirects.length} {filteredRedirects.length === 1 ? 'kort' : 'kort'}
-                    </span>
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                    Full oversikt over hvor hvert enkelt kort omdirigerer. Trykk «Rediger» for å endre måladresse når som helst.
-                  </p>
-                </div>
-
+            <section aria-labelledby="list-heading" className="border-t border-line pt-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <h2 id="list-heading" className="text-lg font-semibold">
+                  Alle kort <span className="text-muted font-normal tabular-nums">{filteredRedirects.length}</span>
+                </h2>
                 <div className="flex items-center gap-2 w-full sm:w-auto">
-                  {/* Sortering */}
-                  <div className="relative">
-                    <select
-                      value={sortBy}
-                      onChange={(e: any) => setSortBy(e.target.value)}
-                      className="bg-slate-950 border border-slate-700/80 rounded-lg px-2.5 py-2 text-xs text-slate-300 focus:outline-none focus:border-sky-500 min-h-[40px] sm:min-h-0 cursor-pointer font-medium"
-                      title="Sorter omdirigeringer"
-                    >
-                      <option value="recent">Nyeste først</option>
-                      <option value="clicks">Flest klikk</option>
-                      <option value="name">Kort-ID (A-Å)</option>
-                    </select>
-                  </div>
-
-                  {/* Søk */}
-                  <div className="relative flex-1 sm:w-56">
-                    <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <div className="relative flex-1 sm:w-64">
+                    <Search className="w-4 h-4 text-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
-                      type="text"
+                      type="search"
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      placeholder="Søk i kort og URL..."
-                      className="bg-slate-950 border border-slate-700/80 rounded-lg pl-9 pr-8 py-2 text-base sm:text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-500 w-full transition min-h-[40px] sm:min-h-0"
+                      placeholder="Søk"
+                      aria-label="Søk i kort"
+                      className={`${inputCls} pl-9`}
                     />
-                    {searchTerm && (
-                      <button
-                        onClick={() => setSearchTerm('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white p-0.5 cursor-pointer"
-                        title="Tøm søk"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
+                  <select
+                    value={sortBy}
+                    onChange={(e: any) => setSortBy(e.target.value)}
+                    aria-label="Sorter"
+                    className="shrink-0 rounded-md border border-line bg-surface px-3 py-2 text-base sm:text-sm text-ink focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 min-h-11 sm:min-h-10 cursor-pointer"
+                  >
+                    <option value="recent">Nyeste</option>
+                    <option value="clicks">Flest trykk</option>
+                    <option value="name">A–Å</option>
+                  </select>
                 </div>
               </div>
 
-              {/* MOBILVISNING (Kort): Vises kun på mobil (< md) */}
-              <div className="space-y-3 block md:hidden">
-                {filteredRedirects.length === 0 ? (
-                  <div className="py-8 text-center text-slate-500 bg-slate-950/40 rounded-xl border border-slate-800/60 p-4">
-                    Ingen omdirigeringer funnet. Legg til en over!
-                  </div>
-                ) : (
-                  filteredRedirects.map((item) => (
-                    <div
-                      key={item.id}
-                      className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3.5 space-y-3"
-                    >
-                      {/* Topp: ID og Klikk-teller */}
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-sky-400 text-sm tracking-tight truncate">
-                          {item.id}
-                        </span>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-700/80 font-mono text-xs font-bold text-emerald-400 tabular-nums shrink-0">
-                          <span className="text-[10px] text-slate-400 font-sans font-normal">klikk:</span>
-                          {item.clicks || 0}
-                        </span>
-                      </div>
-
-                      {/* Destinasjonslenke med Endre-knapp */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[11px] text-slate-400">
-                          <span>Sender brukeren til:</span>
-                          <button
-                            onClick={() => openEditModal(item)}
-                            className="text-amber-400 hover:text-amber-300 font-medium inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            <span>Endre URL</span>
-                          </button>
+              {filteredRedirects.length === 0 ? (
+                <p className="mt-6 py-10 text-center text-muted border border-dashed border-line rounded-lg">
+                  {searchTerm ? `Ingen kort passer «${searchTerm}».` : 'Ingen kort ennå. Legg til det første over.'}
+                </p>
+              ) : (
+                <>
+                  {/* Mobil: liste */}
+                  <ul className="mt-5 md:hidden divide-y divide-line border-y border-line">
+                    {filteredRedirects.map((item) => (
+                      <li key={item.id} className="py-4">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <span className="font-mono font-medium truncate">{item.id}</span>
+                          <span className="text-sm text-muted tabular-nums shrink-0">{item.clicks || 0} trykk</span>
                         </div>
-                        <a
-                          href={item.google_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="hover:text-white hover:underline flex items-center gap-1.5 text-xs text-slate-300 break-all bg-slate-900/80 p-2.5 rounded-lg border border-slate-800"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-                          <span className="truncate">{item.google_url}</span>
+                        <a href={item.google_url} target="_blank" rel="noreferrer" className="mt-1 block text-sm text-muted truncate hover:text-ink hover:underline">
+                          {shortUrl(item.google_url)}
                         </a>
-                      </div>
-
-                      {/* Handlingsknapper på mobil */}
-                      <div className="space-y-2 pt-1 border-t border-slate-800/60">
-                        <button
-                          onClick={() => openEditModal(item)}
-                          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 active:bg-amber-500/30 text-xs font-bold text-amber-300 border border-amber-500/30 transition min-h-[42px] cursor-pointer"
-                        >
-                          <Pencil className="w-4 h-4 text-amber-400" />
-                          <span>Rediger destinasjons-URL</span>
-                        </button>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            onClick={() => handleCopyLink(item.id)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 active:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 transition min-h-[40px] cursor-pointer"
-                          >
-                            {isCopiedId === item.id ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                <span className="text-emerald-400">Kopiert!</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5 text-slate-400" />
-                                <span>Kopier lenke</span>
-                              </>
-                            )}
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button onClick={() => openEditModal(item)} className={btnSecondary}>
+                            <Pencil className="w-4 h-4" /> Endre
                           </button>
-
-                          <button
-                            onClick={() => {
-                              setSelectedForCard(item);
-                              setActiveTab('nfc');
-                            }}
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 active:bg-slate-700 text-xs font-medium text-purple-300 border border-slate-700 transition min-h-[40px] cursor-pointer"
-                          >
-                            <QrIcon className="w-3.5 h-3.5" />
-                            <span>QR & Kort</span>
+                          <button onClick={() => handleCopyLink(item.id)} className={btnSecondary}>
+                            {isCopiedId === item.id ? <Check className="w-4 h-4 text-ok" /> : <Copy className="w-4 h-4" />}
+                            {isCopiedId === item.id ? 'Kopiert' : 'Kopier lenke'}
                           </button>
-
-                          <a
-                            href={buildFullUrl(item.id)}
-                            onClick={(e) => handleTestRedirect(e, item)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sky-950/60 active:bg-sky-900 text-xs font-semibold text-sky-300 border border-sky-800/60 transition min-h-[40px] cursor-pointer"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>Test</span>
-                          </a>
-
-                          <button
-                            onClick={() => handleDelete(item.id)}
-                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 active:bg-red-950/60 text-xs font-medium text-red-400 border border-slate-700 active:border-red-800 transition min-h-[40px] cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Slett</span>
+                          <button onClick={() => { setSelectedForCard(item); setActiveTab('nfc'); }} className={btnSecondary}>
+                            <QrIcon className="w-4 h-4" /> QR
                           </button>
                         </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+                      </li>
+                    ))}
+                  </ul>
 
-              {/* DESKTOP/NETTBRETT TABELL: Vises på md og oppover */}
-              <div className="hidden md:block overflow-x-auto border border-slate-800/80 rounded-xl">
-                <table className="w-full text-left text-sm border-collapse">
-                  <thead>
-                    <tr className="bg-slate-950/70 border-b border-slate-800 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      <th className="py-3 px-4">Kunde-ID (Slug)</th>
-                      <th className="py-3 px-4">Destinasjonslenke</th>
-                      <th className="py-3 px-4 text-right">Antall klikk</th>
-                      <th className="py-3 px-4 text-right">Handlinger</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/50">
-                    {filteredRedirects.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="py-8 text-center text-slate-500">
-                          Ingen omdirigeringer funnet. Legg til en over!
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredRedirects.map((item) => (
-                        <tr key={item.id} className="hover:bg-slate-800/30 transition-colors">
-                          <td className="py-3.5 px-4 font-mono font-medium text-sky-400 text-sm">
-                            {item.id}
-                          </td>
-                          <td className="py-3.5 px-4 max-w-xs sm:max-w-md truncate text-slate-300">
-                            <div className="flex items-center gap-2">
-                              <a
-                                href={item.google_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="hover:text-white hover:underline flex items-center gap-1.5 text-xs text-slate-300 truncate"
-                              >
-                                <span className="truncate">{item.google_url}</span>
-                                <ExternalLink className="w-3 h-3 shrink-0 text-slate-500" />
-                              </a>
-                              <button
-                                onClick={() => openEditModal(item)}
-                                className="text-slate-500 hover:text-amber-400 p-1 rounded transition cursor-pointer shrink-0"
-                                title="Rediger URL"
-                              >
-                                <Pencil className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono font-bold text-white tabular-nums">
-                            {item.clicks || 0}
-                          </td>
-                          <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                            <button
-                              onClick={() => openEditModal(item)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-amber-500/10 hover:bg-amber-500/20 active:bg-amber-500/30 text-xs font-semibold text-amber-300 border border-amber-500/30 transition cursor-pointer"
-                              title="Rediger destinasjons-URL for dette kortet"
-                            >
-                              <Pencil className="w-3.5 h-3.5 text-amber-400" />
-                              <span>Rediger</span>
-                            </button>
-
-                            <button
-                              onClick={() => handleCopyLink(item.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 transition cursor-pointer"
-                              title="Kopier omdirigeringsadresse"
-                            >
-                              {isCopiedId === item.id ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                  <span className="text-emerald-400">Kopiert!</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" />
-                                  <span>Kopier lenke</span>
-                                </>
-                              )}
-                            </button>
-
-                            <button
-                              onClick={() => {
-                                setSelectedForCard(item);
-                                setActiveTab('nfc');
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs font-medium text-purple-300 border border-slate-700 transition cursor-pointer"
-                              title="Generer NFC & QR-kort"
-                            >
-                              <QrIcon className="w-3.5 h-3.5" />
-                              <span>QR-kort</span>
-                            </button>
-
-                            <a
-                              href={buildFullUrl(item.id)}
-                              onClick={(e) => handleTestRedirect(e, item)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-sky-950/60 text-xs font-medium text-sky-300 border border-slate-700 hover:border-sky-500/50 transition cursor-pointer"
-                              title={`Test omdirigering for ${item.id} -> ${item.google_url}`}
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                              <span>Test</span>
-                            </a>
-
-                            <button
-                              onClick={() => handleDelete(item.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-red-950/40 text-xs font-medium text-red-400 border border-slate-700 hover:border-red-800 transition cursor-pointer"
-                              title="Slett oppføring"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Slett</span>
-                            </button>
-                          </td>
+                  {/* PC: tabell */}
+                  <div className="mt-5 hidden md:block bg-surface border border-line rounded-lg overflow-hidden">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-line text-left text-muted">
+                          <th scope="col" className="py-2.5 px-4 font-medium">Kort-ID</th>
+                          <th scope="col" className="py-2.5 px-4 font-medium">Sender til</th>
+                          <th scope="col" className="py-2.5 px-4 font-medium text-right">Trykk</th>
+                          <th scope="col" className="py-2.5 px-4"><span className="sr-only">Handlinger</span></th>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        {filteredRedirects.map((item) => (
+                          <tr key={item.id} className="hover:bg-hover/60">
+                            <td className="py-3 px-4 font-mono font-medium whitespace-nowrap">{item.id}</td>
+                            <td className="py-3 px-4 max-w-0 w-full">
+                              <a href={item.google_url} target="_blank" rel="noreferrer" className="block truncate text-muted hover:text-ink hover:underline" title={item.google_url}>
+                                {shortUrl(item.google_url)}
+                              </a>
+                            </td>
+                            <td className="py-3 px-4 text-right tabular-nums">{item.clicks || 0}</td>
+                            <td className="py-2 px-3 whitespace-nowrap text-right">
+                              <button onClick={() => openEditModal(item)} className={btnGhost}>Endre</button>
+                              <button onClick={() => handleCopyLink(item.id)} className={btnGhost}>
+                                {isCopiedId === item.id ? 'Kopiert' : 'Kopier lenke'}
+                              </button>
+                              <button onClick={() => { setSelectedForCard(item); setActiveTab('nfc'); }} className={btnGhost}>QR</button>
+                              <a href={buildFullUrl(item.id)} onClick={(e) => handleTestRedirect(e, item)} target="_blank" rel="noreferrer" className={btnGhost}>Test</a>
+                              <button onClick={() => handleDelete(item.id)} className={`${btnDanger} w-9 px-0`} aria-label={`Slett ${item.id}`} title="Slett">
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
             </section>
           </div>
         )}
 
-        {/* TAB 2: NFC & QR CARD GENERATOR */}
         {activeTab === 'nfc' && (
-          <div className="space-y-6 sm:space-y-8">
-            <div className="bg-slate-900/90 border border-slate-800 rounded-xl sm:rounded-2xl p-4 sm:p-6 shadow-xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5 sm:mb-6">
-                <div>
-                  <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
-                    <Smartphone className="w-5 h-5 text-sky-400" />
-                    NFC-Kort & Borddisplay Generator
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                    Forhåndsvis det fysiske NFC-kortet eller borddisplayet for en valgt bedrift, test virtuell NFC-berøring, eller last ned QR-koden for trykk.
-                  </p>
-                </div>
-
-                {/* Velg bedrift */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
-                  <label className="text-xs font-semibold text-slate-400">Velg bedrift:</label>
+          <div>
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight">QR og trykk</h1>
+                <p className="mt-1 text-muted max-w-xl">Se hvordan kortet ser ut, last ned QR-koden til trykk, og kopier lenken du skriver til NFC-brikken.</p>
+              </div>
+              {redirects.length > 0 && (
+                <div className="sm:w-64">
+                  <label htmlFor="card-select" className={labelCls}>Kort</label>
                   <select
+                    id="card-select"
                     value={selectedForCard?.id || ''}
                     onChange={(e) => {
                       const found = redirects.find(r => r.id === e.target.value);
                       if (found) setSelectedForCard(found);
                     }}
-                    className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-base sm:text-sm text-white font-mono focus:outline-none focus:border-sky-500 w-full sm:w-auto min-h-[40px]"
+                    className={`${inputCls} font-mono cursor-pointer`}
                   >
                     {redirects.map(r => (
-                      <option key={r.id} value={r.id}>{r.id} ({r.clicks} klikk)</option>
+                      <option key={r.id} value={r.id}>{r.id}</option>
                     ))}
                   </select>
                 </div>
-              </div>
-
-              {selectedForCard ? (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
-                  {/* Fysisk Kort-Mockup */}
-                  <div className="lg:col-span-7 flex justify-center">
-                    <div className="relative w-full max-w-md aspect-[1.586/1] rounded-2xl bg-gradient-to-br from-slate-900 via-slate-900 to-sky-950 border border-slate-700/80 p-4 sm:p-6 shadow-2xl flex flex-col justify-between overflow-hidden">
-                      {/* Bakgrunnsdekor */}
-                      <div className="absolute top-0 right-0 w-64 h-64 bg-sky-500/10 rounded-full blur-3xl pointer-events-none"></div>
-                      <div className="absolute bottom-0 left-0 w-48 h-48 bg-purple-500/10 rounded-full blur-2xl pointer-events-none"></div>
-
-                      {/* Topp på kort */}
-                      <div className="relative z-10 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/10 flex items-center justify-center font-bold text-white text-xs sm:text-sm border border-white/20 shrink-0">
-                            ★
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-[10px] sm:text-xs font-semibold text-slate-300 uppercase tracking-wider truncate">
-                              Gi oss en anmeldelse
-                            </div>
-                            <div className="text-xs sm:text-sm font-bold text-white capitalize truncate">
-                              {selectedForCard.id.replace(/-/g, ' ')}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* NFC Brikke-ikon */}
-                        <div className="flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full bg-sky-500/20 border border-sky-400/30 text-sky-300 text-[10px] sm:text-xs font-medium shrink-0">
-                          <Smartphone className="w-3 sm:w-3.5 h-3 sm:h-3.5" />
-                          <span>NFC Tap</span>
-                        </div>
-                      </div>
-
-                      {/* Midtparti med QR-kode */}
-                      <div className="relative z-10 flex items-center justify-between my-1 sm:my-2 gap-2">
-                        <div className="space-y-1 sm:space-y-2 max-w-[170px] sm:max-w-[200px]">
-                          <div className="text-[11px] sm:text-xs text-slate-300 leading-snug sm:leading-relaxed">
-                            Hold telefonen inntil kortet eller skann QR-koden for å gi anmeldelse.
-                          </div>
-                          <div className="text-[10px] sm:text-[11px] font-mono text-sky-400 break-all bg-black/40 px-2 py-0.5 sm:py-1 rounded border border-white/5 truncate">
-                            ?id={selectedForCard.id}
-                          </div>
-                        </div>
-
-                        {cardQrDataUrl && (
-                          <div className="bg-white p-1.5 sm:p-2 rounded-xl shadow-lg border border-slate-200 shrink-0">
-                            <img src={cardQrDataUrl} alt="QR Kode" className="w-18 h-18 sm:w-28 sm:h-28" />
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Bunn på kort */}
-                      <div className="relative z-10 flex items-center justify-between text-[10px] sm:text-[11px] text-slate-400 pt-1.5 sm:pt-2 border-t border-white/10">
-                        <span>Google Reviews Direct</span>
-                        <span className="font-mono tabular-nums">{selectedForCard.clicks} anmeldelses-taps</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Handlinger for kort */}
-                  <div className="lg:col-span-5 space-y-4 sm:space-y-5">
-                    <div className="p-3.5 sm:p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 sm:space-y-3">
-                      <div className="text-[11px] sm:text-xs uppercase font-semibold tracking-wider text-slate-400">
-                        Aktiv Omdirigerings-URL
-                      </div>
-                      <div className="font-mono text-xs text-sky-400 bg-slate-900 p-2.5 rounded-lg border border-slate-800 break-all">
-                        {buildFullUrl(selectedForCard.id)}
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="text-xs text-slate-400 break-all truncate">
-                          Mål: <span className="text-slate-200">{selectedForCard.google_url}</span>
-                        </div>
-                        <button
-                          onClick={() => openEditModal(selectedForCard)}
-                          className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-[11px] font-semibold border border-amber-500/30 flex items-center gap-1 shrink-0 cursor-pointer"
-                          title="Endre hvor dette kortet omdirigerer"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>Endre mål</span>
-                        </button>
-                      </div>
-                      <button
-                        onClick={() => openEditModal(selectedForCard)}
-                        className="w-full py-2.5 px-3 bg-amber-500/15 hover:bg-amber-500/25 active:bg-amber-500/30 border border-amber-500/30 rounded-lg text-amber-300 text-xs font-semibold transition flex items-center justify-center gap-2 cursor-pointer min-h-[38px]"
-                      >
-                        <Pencil className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Rediger destinasjons-URL for dette kortet</span>
-                      </button>
-                    </div>
-
-                    {/* Simuleringsknapp */}
-                    <div className="space-y-3">
-                      <button
-                        onClick={simulateNfcTap}
-                        disabled={isSimulatingNfc}
-                        className="w-full py-3.5 px-4 bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-400 active:from-sky-700 active:to-sky-600 text-white font-semibold rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-sky-600/30 disabled:opacity-50 min-h-[46px] cursor-pointer"
-                      >
-                        <Smartphone className="w-5 h-5 animate-pulse" />
-                        {isSimulatingNfc ? 'Registrerer NFC Tap...' : 'Simuler Telefon Tap på NFC-Kort'}
-                      </button>
-
-                      <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-                        {cardQrDataUrl && (
-                          <a
-                            href={cardQrDataUrl}
-                            download={`qr-${selectedForCard.id}.png`}
-                            className="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 active:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 min-h-[42px]"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>Last ned QR</span>
-                          </a>
-                        )}
-                        <button
-                          onClick={() => handleCopyLink(selectedForCard.id)}
-                          className="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 active:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 min-h-[42px] cursor-pointer"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Kopier URL</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-center py-12 text-slate-500">
-                  Ingen bedrifter registrert ennå. Opprett en i Dashboard!
-                </div>
               )}
             </div>
+
+            {selectedForCard ? (
+              <div className="mt-10 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] gap-10 lg:gap-14 items-start">
+                {/* Kortet slik det blir trykt (85,6 × 54 mm) */}
+                <div className="flex justify-center lg:justify-start">
+                  <div className="card-print w-full max-w-[30rem] aspect-[1.586/1] rounded-[4.2%/6.6%] bg-white text-[#14171a] p-[6%] flex flex-col justify-between">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="text-[clamp(1.05rem,4.2vw,1.6rem)] font-semibold leading-tight tracking-tight">
+                          {displayName(selectedForCard.id)}
+                        </p>
+                        <p className="mt-1 text-[clamp(0.7rem,2.4vw,0.95rem)] text-[#4a5159]">Gi oss en anmeldelse</p>
+                      </div>
+                      <Nfc className="w-[9%] h-auto shrink-0 text-[#14171a]" strokeWidth={1.5} aria-hidden="true" />
+                    </div>
+                    <div className="flex items-end justify-between gap-4">
+                      <p className="text-[clamp(0.65rem,2.2vw,0.85rem)] leading-snug text-[#4a5159] max-w-[55%]">
+                        Hold telefonen mot kortet, eller skann koden.
+                      </p>
+                      {cardQrDataUrl && (
+                        <img src={cardQrDataUrl} alt={`QR-kode for ${selectedForCard.id}`} className="w-[30%] aspect-square" />
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-8">
+                  <div>
+                    <h2 className="text-sm font-medium text-muted">Lenke til NFC-brikken</h2>
+                    <p className="mt-1.5 font-mono text-sm break-all">{buildFullUrl(selectedForCard.id)}</p>
+                    <button onClick={() => handleCopyLink(selectedForCard.id)} className={`${btnSecondary} mt-3`}>
+                      {isCopiedId === selectedForCard.id ? <Check className="w-4 h-4 text-ok" /> : <Copy className="w-4 h-4" />}
+                      {isCopiedId === selectedForCard.id ? 'Kopiert' : 'Kopier lenke'}
+                    </button>
+                  </div>
+
+                  <div>
+                    <h2 className="text-sm font-medium text-muted">Sender til</h2>
+                    <p className="mt-1.5 text-sm break-all">{selectedForCard.google_url}</p>
+                    <button onClick={() => openEditModal(selectedForCard)} className={`${btnSecondary} mt-3`}>
+                      <Pencil className="w-4 h-4" /> Endre adresse
+                    </button>
+                  </div>
+
+                  <div className="border-t border-line pt-6 flex flex-wrap gap-2">
+                    {cardQrDataUrl && (
+                      <a href={cardQrDataUrl} download={`qr-${selectedForCard.id}.png`} className={btnPrimary}>
+                        <Download className="w-4 h-4" /> Last ned QR (PNG)
+                      </a>
+                    )}
+                    <button onClick={simulateNfcTap} disabled={isSimulatingNfc} className={btnSecondary}>
+                      <Smartphone className="w-4 h-4" />
+                      {isSimulatingNfc ? 'Tester …' : 'Test et trykk'}
+                    </button>
+                  </div>
+                  <p className="text-sm text-subtle -mt-4">Et testtrykk telles med i statistikken.</p>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-10 py-10 text-center text-muted border border-dashed border-line rounded-lg">
+                Ingen kort ennå. Legg til et kort under «Kort» først.
+              </p>
+            )}
           </div>
         )}
 
-        {/* INNSTILLINGER-MODAL */}
+        {/* Innstillinger */}
         {isSettingsOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full max-h-[88vh] overflow-y-auto p-5 sm:p-6 shadow-2xl relative space-y-4 sm:space-y-5">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800 sticky top-0 bg-slate-900 z-10">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-sky-500/10 text-sky-400 flex items-center justify-center border border-sky-500/20 shrink-0">
-                    <Sliders className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-white text-base">Innstillinger & Database</h3>
-                    <p className="text-xs text-slate-400">Konfigurer Supabase og domene</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setIsSettingsOpen(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-                >
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center sm:p-4" onClick={() => setIsSettingsOpen(false)}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="settings-title"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-surface text-ink w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-xl sm:rounded-lg shadow-xl"
+            >
+              <div className="flex items-center justify-between px-5 sm:px-6 h-14 border-b border-line">
+                <h2 id="settings-title" className="font-semibold">Innstillinger</h2>
+                <button onClick={() => setIsSettingsOpen(false)} className={`${btnGhost} w-11 sm:w-9 px-0`} aria-label="Lukk">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -1708,201 +1331,152 @@ export default function App() {
                   setIsSettingsOpen(false);
                   loadLiveRedirects();
                 }}
-                className="space-y-4"
+                className="p-5 sm:p-6 space-y-5"
               >
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Supabase Prosjekt URL
-                  </label>
+                  <label htmlFor="set-domain" className={labelCls}>Eget domene</label>
                   <input
-                    type="text"
-                    value={config.url}
-                    onChange={(e) => setConfig({ ...config, url: e.target.value.trim() })}
-                    placeholder="https://xyzcompany.supabase.co"
-                    required
-                    className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3.5 py-2.5 text-base sm:text-xs text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-sky-500 transition min-h-[42px]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Supabase Anon Public Key
-                  </label>
-                  <input
-                    type="password"
-                    value={config.key}
-                    onChange={(e) => setConfig({ ...config, key: e.target.value.trim() })}
-                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
-                    required
-                    className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3.5 py-2.5 text-base sm:text-xs text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-sky-500 transition min-h-[42px]"
-                  />
-                </div>
-
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                    Eget Domenenavn (valgfritt)
-                  </label>
-                  <input
+                    id="set-domain"
                     type="text"
                     value={config.customDomain}
                     onChange={(e) => setConfig({ ...config, customDomain: e.target.value.trim() })}
-                    placeholder="f.eks. mittdomene.no (la stå tom for å bruke aktiv nettside)"
-                    className="w-full bg-slate-950 border border-slate-700/80 rounded-lg px-3.5 py-2.5 text-base sm:text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500 transition min-h-[42px]"
+                    placeholder="mittdomene.no"
+                    className={inputCls}
                   />
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Brukt ved kopiering av lenke, f.eks: <code>dittdomene.no/r.html?id=kafe-hansen</code>.
-                  </p>
+                  <p className="text-sm text-subtle mt-1.5">Brukes når du kopierer lenker. La stå tomt for å bruke denne siden.</p>
                 </div>
 
-                <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setIsSettingsOpen(false)}
-                    className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition min-h-[40px] cursor-pointer"
-                  >
-                    Avbryt
+                <div>
+                  <label htmlFor="set-url" className={labelCls}>Supabase-adresse</label>
+                  <input
+                    id="set-url"
+                    type="text"
+                    value={config.url}
+                    onChange={(e) => setConfig({ ...config, url: e.target.value.trim() })}
+                    required
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="set-key" className={labelCls}>Supabase offentlig nøkkel</label>
+                  <input
+                    id="set-key"
+                    type="password"
+                    value={config.key}
+                    onChange={(e) => setConfig({ ...config, key: e.target.value.trim() })}
+                    required
+                    className={`${inputCls} font-mono`}
+                  />
+                </div>
+
+                <div className="border-t border-line pt-5">
+                  <h3 className="text-sm font-medium">Last opp lokale kort</h3>
+                  <p className="text-sm text-subtle mt-1">
+                    Skriver kortene som ligger i denne nettleseren til Supabase. Trykktallene i Supabase blir overskrevet med tallene herfra.
+                  </p>
+                  <button type="button" onClick={handleSyncLocalToServer} disabled={isSyncing} className={`${btnSecondary} mt-3`}>
+                    <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+                    {isSyncing ? 'Laster opp …' : 'Last opp'}
                   </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition shadow-lg shadow-sky-600/20 min-h-[40px] cursor-pointer"
-                  >
-                    Lagre Innstillinger
-                  </button>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setIsSettingsOpen(false)} className={btnGhost}>Avbryt</button>
+                  <button type="submit" className={btnPrimary}>Lagre</button>
                 </div>
               </form>
             </div>
           </div>
         )}
 
-        {/* EDIT REDIRECT MODAL */}
+        {/* Endre kort */}
         {editingItem && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-            <div className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-lg p-5 sm:p-7 shadow-2xl space-y-5 sm:space-y-6 max-h-[92vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
-                    <Pencil className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-bold text-white">
-                      Rediger Kort-ID & Destinasjon
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      Endre kortnavn/ID og hvor NFC-kortet omdirigerer
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={closeEditModal}
-                  className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center sm:p-4" onClick={closeEditModal}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="edit-title"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-surface text-ink w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-xl sm:rounded-lg shadow-xl"
+            >
+              <div className="flex items-center justify-between px-5 sm:px-6 h-14 border-b border-line">
+                <h2 id="edit-title" className="font-semibold">Endre <span className="font-mono">{editingItem.id}</span></h2>
+                <button onClick={closeEditModal} className={`${btnGhost} w-11 sm:w-9 px-0`} aria-label="Lukk">
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <form onSubmit={handleUpdateRedirect} className="space-y-4">
-                {/* Rediger Kort-ID / Navn */}
+              <form onSubmit={handleUpdateRedirect} className="p-5 sm:p-6 space-y-5">
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-semibold text-slate-200">
-                      Kort-ID / Navn (slug)
-                    </label>
-                    <span className="text-[11px] text-slate-400 font-mono truncate max-w-[200px]">
-                      {buildFullUrl(editSlugInput.trim() || editingItem.id)}
-                    </span>
-                  </div>
+                  <label htmlFor="edit-url" className={labelCls}>Sender til</label>
                   <input
-                    type="text"
-                    value={editSlugInput}
-                    onChange={(e) => setEditSlugInput(e.target.value)}
-                    placeholder="f.eks. kafe-hansen"
+                    id="edit-url"
+                    type="url"
+                    value={editUrlInput}
+                    onChange={(e) => setEditUrlInput(e.target.value)}
                     required
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-base sm:text-sm text-white font-mono placeholder:text-slate-600 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500/30 transition min-h-[46px]"
+                    autoFocus
+                    className={inputCls}
                   />
-                  <div className="mt-2 text-[11px] text-slate-400 leading-relaxed bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/80">
-                    💡 <strong className="text-slate-300">Tips:</strong> Hvis du endrer selve <strong>Kort-ID</strong>-en, oppdateres også kortets faste nettadresse. Hvis du allerede har programmert fysiske NFC-kort med <code className="text-sky-300 font-mono">{editingItem.id}</code>, kan du beholde samme Kort-ID og kun endre <strong>Destinasjons-URL</strong> under slik at de umiddelbart peker til det nye stedet.
-                  </div>
-                </div>
-
-                {/* Rediger Destinasjons-URL */}
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-semibold text-slate-200">
-                      Ny Destinasjons-URL (hvor kortet skal sende brukeren)
-                    </label>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    {urlPresets(setEditUrlInput)}
                     {editUrlInput && (
                       <a
                         href={editUrlInput.startsWith('http') ? editUrlInput : `https://${editUrlInput}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-[11px] text-sky-400 hover:text-sky-300 flex items-center gap-1 underline"
+                        className="text-sm text-accent hover:underline inline-flex items-center gap-1"
                       >
-                        <ExternalLink className="w-3 h-3" />
-                        Test denne lenken
+                        Åpne adressen <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     )}
                   </div>
-                  <input
-                    type="url"
-                    value={editUrlInput}
-                    onChange={(e) => setEditUrlInput(e.target.value)}
-                    placeholder="https://search.google.com/local/writereview?placeid=..."
-                    required
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-base sm:text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500/30 transition min-h-[46px]"
-                  />
                 </div>
 
-                {/* Hurtigvalg / Hurtigforslag */}
                 <div>
-                  <span className="text-[11px] text-slate-400 block mb-1.5 font-medium">Hurtigeksempler:</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setEditUrlInput('https://search.google.com/local/writereview?placeid=DIN_PLACE_ID_HER')}
-                      className="px-2.5 py-1 rounded-md bg-amber-950/40 hover:bg-amber-900/40 text-[11px] text-amber-300 border border-amber-700/50 transition cursor-pointer font-medium"
-                    >
-                      Google WriteReview (Place ID)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditUrlInput('https://maps.app.goo.gl/')}
-                      className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition cursor-pointer"
-                    >
-                      Google Maps Review
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditUrlInput('https://instagram.com/')}
-                      className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition cursor-pointer"
-                    >
-                      Instagram
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditUrlInput('https://www.google.com/maps/search/?api=1&query=')}
-                      className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 border border-slate-700 transition cursor-pointer"
-                    >
-                      Google Søk
-                    </button>
-                  </div>
+                  <label htmlFor="edit-slug" className={labelCls}>Kort-ID</label>
+                  <input
+                    id="edit-slug"
+                    type="text"
+                    value={editSlugInput}
+                    onChange={(e) => setEditSlugInput(e.target.value)}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    required
+                    className={`${inputCls} font-mono`}
+                  />
+                  {editSlugInput.trim().toLowerCase() !== editingItem.id.toLowerCase() ? (
+                    <p className="mt-2 text-sm text-ink border-l-2 border-warn pl-3">
+                      Brikker som allerede er skrevet med <span className="font-mono">{editingItem.id}</span> slutter å virke hvis du endrer ID-en. Trykktallene blir med over.
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 text-sm text-subtle">Endre bare ID-en hvis kortet ikke er programmert ennå.</p>
+                  )}
                 </div>
 
-                <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+                <div className="flex flex-wrap items-center gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={closeEditModal}
-                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs sm:text-sm font-semibold transition cursor-pointer min-h-[42px]"
+                    onClick={async () => { if (await handleDelete(editingItem.id)) closeEditModal(); }}
+                    className={btnDanger}
                   >
-                    Avbryt
+                    <Trash2 className="w-4 h-4" /> Slett
                   </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingEdit}
-                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 text-xs sm:text-sm font-bold transition shadow-lg shadow-amber-500/20 flex items-center gap-2 cursor-pointer disabled:opacity-50 min-h-[42px]"
+                  <a
+                    href={buildFullUrl(editingItem.id)}
+                    onClick={(e) => handleTestRedirect(e, editingItem)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={btnGhost}
                   >
-                    <Check className="w-4 h-4" />
-                    {isSavingEdit ? 'Lagrer i Supabase...' : 'Lagre endringer'}
+                    Test kortet
+                  </a>
+                  <span className="flex-1" />
+                  <button type="button" onClick={closeEditModal} className={btnGhost}>Avbryt</button>
+                  <button type="submit" disabled={isSavingEdit} className={btnPrimary}>
+                    {isSavingEdit ? 'Lagrer …' : 'Lagre'}
                   </button>
                 </div>
               </form>

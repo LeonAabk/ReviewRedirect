@@ -3,282 +3,102 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Videresender...</title>
+  <title>Sender deg videre</title>
   <link rel="preconnect" href="https://eqdxlbhupyvvfhoomliu.supabase.co" crossorigin>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
+    :root {
+      color-scheme: light dark;
+      --page: #f5f6f7;
+      --ink: #16191d;
+      --muted: #545b64;
+      --line: #dfe2e6;
+      --btn: #16191d;
+      --btn-ink: #ffffff;
     }
-
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #17191c;
+        --ink: #eceef0;
+        --muted: #a9afb7;
+        --line: #33383e;
+        --btn: #eceef0;
+        --btn-ink: #17191c;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { -webkit-text-size-adjust: 100%; }
     body {
       min-height: 100vh;
+      min-height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      background-color: #0f172a;
-      color: #f8fafc;
       padding: 1.5rem;
-    }
-
-    /* Minimalistisk sentrert loading-spinner */
-    .loader-container {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
+      background: var(--page);
+      color: var(--ink);
+      font: 400 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       text-align: center;
-      gap: 1.25rem;
     }
-
+    .panel { width: 100%; max-width: 20rem; }
     .spinner {
-      width: 44px;
-      height: 44px;
-      border: 3px solid rgba(255, 255, 255, 0.15);
-      border-top-color: #38bdf8;
+      width: 2rem;
+      height: 2rem;
+      margin: 0 auto;
+      border: 2px solid var(--line);
+      border-top-color: var(--ink);
       border-radius: 50%;
       animation: spin 0.8s linear infinite;
     }
-
-    @keyframes spin {
-      to {
-        transform: rotate(360deg);
-      }
-    }
-
-    .status-text {
-      font-size: 0.95rem;
-      letter-spacing: -0.01em;
-      color: #94a3b8;
-    }
-
-    /* Feilmelding på skjermen */
-    .error-card {
-      display: none;
-      max-width: 440px;
-      width: 100%;
-      background: #1e293b;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 16px;
-      padding: 2.25rem 2rem;
-      text-align: center;
-      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
-    }
-
-    .error-icon {
-      width: 52px;
-      height: 52px;
-      margin: 0 auto 1.25rem;
-      border-radius: 50%;
-      background: rgba(239, 68, 68, 0.15);
-      color: #f87171;
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+    h1 { font-size: 1.25rem; font-weight: 600; line-height: 1.3; }
+    .text { margin-top: 0.5rem; color: var(--muted); overflow-wrap: anywhere; }
+    .loader .text { margin-top: 1rem; }
+    .btn {
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 1.5rem;
-      font-weight: 700;
-    }
-
-    .error-title {
-      font-size: 1.25rem;
-      font-weight: 600;
-      color: #f8fafc;
-      margin-bottom: 0.5rem;
-    }
-
-    .error-desc {
-      font-size: 0.95rem;
-      color: #94a3b8;
-      line-height: 1.5;
-      margin-bottom: 1.5rem;
-    }
-
-    .error-badge {
-      display: inline-block;
-      font-family: monospace;
-      background: #0f172a;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      padding: 0.25rem 0.6rem;
-      border-radius: 6px;
-      color: #e2e8f0;
-      font-size: 0.875rem;
-      margin-top: 0.25rem;
-    }
-
-    .btn-return {
-      display: inline-block;
-      background: #38bdf8;
-      color: #0f172a;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 0.9rem;
-      padding: 0.65rem 1.25rem;
-      border-radius: 8px;
-      transition: background 0.15s ease;
-    }
-
-    .btn-return:hover {
-      background: #7dd3fc;
-    }
-
-    .config-note {
-      margin-top: 1rem;
-      font-size: 0.8rem;
-      color: #64748b;
-      line-height: 1.4;
-    }
-
-    /* Suksesskort når omdirigeringen er sendt */
-    .success-card {
-      display: none;
-      max-width: 440px;
       width: 100%;
-      background: #1e293b;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 16px;
-      padding: 2.25rem 2rem;
-      text-align: center;
-      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
-      animation: fadeIn 0.25s ease-out;
-    }
-
-    @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(6px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .success-icon {
-      width: 54px;
-      height: 54px;
-      margin: 0 auto 1.25rem;
-      border-radius: 50%;
-      background: rgba(34, 197, 94, 0.15);
-      border: 1px solid rgba(34, 197, 94, 0.3);
-      color: #4ade80;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .success-title {
-      font-size: 1.25rem;
-      font-weight: 600;
-      color: #f8fafc;
-      margin-bottom: 0.5rem;
-    }
-
-    .success-desc {
-      font-size: 0.95rem;
-      color: #94a3b8;
-      line-height: 1.5;
-      margin-bottom: 1.5rem;
-    }
-
-    .btn-close {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 0.5rem;
-      width: 100%;
-      background: #22c55e;
-      color: #0f172a;
-      border: none;
-      cursor: pointer;
-      font-weight: 600;
-      font-size: 0.95rem;
-      padding: 0.8rem 1.25rem;
-      border-radius: 10px;
-      transition: all 0.15s ease;
-      box-shadow: 0 4px 12px rgba(34, 197, 94, 0.25);
-    }
-
-    .btn-close:hover {
-      background: #4ade80;
-      transform: translateY(-1px);
-    }
-
-    .btn-close:active {
-      transform: translateY(0);
-    }
-
-    .btn-secondary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 0.5rem;
-      width: 100%;
-      margin-top: 0.75rem;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      color: #cbd5e1;
-      text-decoration: none;
+      min-height: 3rem;
+      margin-top: 1.5rem;
+      padding: 0 1rem;
+      border: 0;
+      border-radius: 0.375rem;
+      background: var(--btn);
+      color: var(--btn-ink);
+      font: inherit;
       font-weight: 500;
-      font-size: 0.875rem;
-      padding: 0.65rem 1rem;
-      border-radius: 10px;
-      transition: all 0.15s ease;
+      text-decoration: none;
+      cursor: pointer;
     }
-
-    .btn-secondary:hover {
-      background: rgba(255, 255, 255, 0.1);
-      color: #f8fafc;
+    .btn-plain {
+      margin-top: 0.5rem;
+      background: transparent;
+      color: var(--muted);
     }
-
-    .auto-close-hint {
-      margin-top: 1.25rem;
-      font-size: 0.8rem;
-      color: #64748b;
-      line-height: 1.4;
-    }
+    .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    .id { font-family: ui-monospace, "SF Mono", Consolas, monospace; color: var(--ink); }
+    .success-card, .error-card { display: none; }
   </style>
 </head>
 <body>
 
-  <!-- Loading spinner (vises først) -->
-  <div id="loader" class="loader-container">
-    <div class="spinner"></div>
-    <div class="status-text">Kobler til omdirigering...</div>
+  <div id="loader" class="panel loader" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="text">Sender deg videre …</p>
   </div>
 
-  <!-- Suksesskort (vises idet brukeren sendes til Google Maps) -->
-  <div id="success-card" class="success-card">
-    <div class="success-icon">
-      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="20 6 9 17 4 12"></polyline>
-      </svg>
-    </div>
-    <h1 class="success-title">Omdirigert til Google Maps</h1>
-    <p class="success-desc">
-      Google Maps åpnes på enheten din nå.
-    </p>
-    <button type="button" class="btn-close" onclick="closeCurrentTab()">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="18" y1="6" x2="6" y2="18"></line>
-        <line x1="6" y1="6" x2="18" y2="18"></line>
-      </svg>
-      Lukk denne fanen
-    </button>
-    <a id="btn-reopen" href="#" class="btn-secondary">
-      Åpne i Google Maps igjen
-    </a>
-    <div class="auto-close-hint">
-      <span id="close-countdown" style="color: #94a3b8; font-weight: 500;">Lukker fanen automatisk...</span>
-      <p style="margin-top: 0.35rem; font-size: 0.75rem; color: #64748b;">
-        Dersom mobilnettleseren din blokkerer automatisk lukking, trykk «Lukk denne fanen» eller lukk fanen manuelt.
-      </p>
-    </div>
+  <div id="success-card" class="panel success-card" aria-live="polite">
+    <h1>Siden åpnes nå</h1>
+    <p class="text" id="close-countdown">Åpnet den seg ikke? Trykk på knappen.</p>
+    <a id="btn-reopen" href="#" class="btn">Åpne siden</a>
+    <button type="button" class="btn btn-plain" onclick="closeCurrentTab()">Lukk fanen</button>
   </div>
 
-  <!-- Feilmelding (vises hvis rad ikke finnes eller lenke er ugyldig) -->
-  <div id="error-card" class="error-card">
-    <div class="error-icon">!</div>
-    <h1 class="error-title" id="error-title">Ugyldig lenke</h1>
-    <p class="error-desc" id="error-desc">
-      Denne NFC- eller QR-koden er ikke registrert eller har utløpt.
-    </p>
-    <div id="config-hint" class="config-note" style="display: none;"></div>
+  <div id="error-card" class="panel error-card" role="alert">
+    <h1 id="error-title">Dette kortet er ikke i bruk</h1>
+    <p class="text" id="error-desc">Si gjerne fra til de ansatte.</p>
+    <p id="config-hint" class="text" style="display: none;"></p>
   </div>
 
   <script>
@@ -425,10 +245,7 @@
       if (reopenBtn) reopenBtn.href = targetUrl;
       if (successCard) successCard.style.display = 'block';
 
-      const countdownEl = document.getElementById('close-countdown');
-      if (countdownEl) {
-        countdownEl.textContent = 'Videresender deg til Google Maps...';
-      }
+
 
       // 2. Utfør selve omdirigeringen direkte
       // Vi bruker location.replace slik at kunden ikke havner i en tilbake-løkke
@@ -469,8 +286,8 @@
 
       if (!redirectId || redirectId.trim() === '') {
         showError(
-          'Mangler Kort-ID',
-          'Ingen gyldig parameter ble funnet i nettadressen.<br>Forventet format: <code>?id=kafe-hansen</code>.'
+          'Lenken mangler kort-ID',
+          'Si gjerne fra til de ansatte.'
         );
         return;
       }
@@ -549,8 +366,8 @@
 
       // 6. Kort ikke funnet
       showError(
-        'Kort ikke funnet',
-        `Fant ingen registrert omdirigering for ID: <br><span class="error-badge">${escapeHtml(cleanId)}</span><br><br>Sjekk at kortet er registrert og lagret i kontrollpanelet.`
+        'Dette kortet er ikke i bruk',
+        `Si gjerne fra til de ansatte. Kortet heter <span class="id">${escapeHtml(cleanId)}</span>.`
       );
     }
 

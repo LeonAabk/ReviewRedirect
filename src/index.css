@@ -1,1 +1,79 @@
 @import "tailwindcss";
+
+/* Fargene ligger som variabler, slik at lys og mørk modus deler samme klasser. */
+@theme {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-hover: var(--hover);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-danger: var(--danger);
+  --color-warn: var(--warn);
+  --color-ok: var(--ok);
+
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
+  --page: #f5f6f7;
+  --surface: #ffffff;
+  --hover: #eef0f2;
+  --ink: #16191d;
+  --muted: #545b64;
+  --subtle: #636a73;
+  --line: #dfe2e6;
+  --accent: #2456c7;
+  --danger: #b3261e;
+  --warn: #c27a00;
+  --ok: #1d7a46;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #17191c;
+    --surface: #1f2226;
+    --hover: #2a2e33;
+    --ink: #eceef0;
+    --muted: #a9afb7;
+    --subtle: #959ca5;
+    --line: #33383e;
+    --accent: #8fb0ff;
+    --danger: #f2948d;
+    --warn: #e0a640;
+    --ok: #6fcf97;
+  }
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+}
+
+/* Kortet i forhåndsvisningen skal se ut som et fysisk, trykt kort. */
+.card-print {
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.06),
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 12px 28px -12px rgb(0 0 0 / 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
