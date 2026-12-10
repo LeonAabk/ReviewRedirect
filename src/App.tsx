@@ -24,8 +24,12 @@ import {
   Pencil,
   RefreshCw,
   Nfc,
-  MapPin
+  MapPin,
+  RotateCcw,
+  ImageDown
 } from 'lucide-react';
+import { FYLL_INN, QR_FARGER, QR_STORRELSER, QR_KANTER, lesQrValg, forLysFarge, filnavn, type QrValg } from './lib/qr-valg';
+import { lagKortbilde, lastNed } from './lib/kortbilde';
 
 interface RedirectItem {
   id: string;
@@ -69,18 +73,21 @@ function Mark({ className = '' }: { className?: string }) {
 }
 
 // Kortet slik det blir trykt (85,6 × 54 mm).
-function CardFace({ name, qr, className = '' }: { name: string; qr?: string; className?: string }) {
+const STANDARD_UNDERTEKST = 'Gi oss en anmeldelse';
+const STANDARD_SMATEKST = 'Hold telefonen mot kortet, eller skann koden.';
+
+function CardFace({ name, qr, sub = STANDARD_UNDERTEKST, small = STANDARD_SMATEKST, className = '' }: { name: string; qr?: string; sub?: string; small?: string; className?: string }) {
   return (
     <div className={`card-print w-full aspect-[1.586/1] rounded-[4.2%/6.6%] bg-white text-[#14171a] p-[6%] flex flex-col justify-between ${className}`}>
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="card-name font-semibold leading-tight tracking-tight">{name}</p>
-          <p className="card-sub mt-1 text-[#4a5159]">Gi oss en anmeldelse</p>
+          {sub && <p className="card-sub mt-1 text-[#4a5159]">{sub}</p>}
         </div>
         <Nfc className="w-[9%] h-auto shrink-0" strokeWidth={1.5} aria-hidden="true" />
       </div>
       <div className="flex items-end justify-between gap-4">
-        <p className="card-small leading-snug text-[#4a5159] max-w-[55%]">Hold telefonen mot kortet, eller skann koden.</p>
+        <p className="card-small leading-snug text-[#4a5159] max-w-[55%]">{small}</p>
         {qr && <img src={qr} alt={`QR-kode for ${name}`} className="w-[30%] aspect-square" />}
       </div>
     </div>
@@ -106,6 +113,13 @@ export default function App() {
   const [isCopiedId, setIsCopiedId] = useState<string | null>(null);
   const [selectedForCard, setSelectedForCard] = useState<RedirectItem | null>(null);
   const [cardQrDataUrl, setCardQrDataUrl] = useState<string>('');
+  const [qrValg, setQrValg] = useState<QrValg>(() => {
+    try { return lesQrValg(localStorage.getItem('qr_valg')); } catch { return lesQrValg(null); }
+  });
+  const [kortTittel, setKortTittel] = useState('');
+  const [kortUndertekst, setKortUndertekst] = useState(STANDARD_UNDERTEKST);
+  const [kortSmatekst, setKortSmatekst] = useState(STANDARD_SMATEKST);
+  const [lagerKortbilde, setLagerKortbilde] = useState(false);
   const [loginQr, setLoginQr] = useState<string>('');
 
   // QR-kode til innloggingsbildet: peker til denne siden.
@@ -486,10 +500,10 @@ export default function App() {
     if (selectedForCard) {
       const targetUrl = buildFullUrl(selectedForCard.id);
       QRCode.toDataURL(targetUrl, {
-        width: 1024,
-        margin: 4,
+        width: qrValg.storrelse,
+        margin: qrValg.kant,
         color: {
-          dark: '#000000',
+          dark: qrValg.farge,
           light: '#ffffff'
         }
       }).then(dataUri => {
@@ -498,7 +512,47 @@ export default function App() {
         console.error('QR code generation error:', err);
       });
     }
-  }, [selectedForCard, config.customDomain]);
+  }, [selectedForCard, config.customDomain, qrValg]);
+
+  useEffect(() => {
+    try { localStorage.setItem('qr_valg', JSON.stringify(qrValg)); } catch {}
+  }, [qrValg]);
+
+  // Ny kort-tekst hver gang et annet kort velges
+  useEffect(() => {
+    if (selectedForCard) setKortTittel(displayName(selectedForCard.id));
+  }, [selectedForCard?.id]);
+
+  const downloadQrSvg = async () => {
+    if (!selectedForCard) return;
+    try {
+      const svg = await QRCode.toString(buildFullUrl(selectedForCard.id), {
+        type: 'svg',
+        margin: qrValg.kant,
+        color: { dark: qrValg.farge, light: '#ffffff' }
+      });
+      lastNed(new Blob([svg], { type: 'image/svg+xml' }), filnavn(selectedForCard.id, 'qr', 'svg'));
+    } catch (err) {
+      showToast('Kunne ikke lage SVG-filen');
+    }
+  };
+
+  const downloadCardImage = async () => {
+    if (!selectedForCard) return;
+    setLagerKortbilde(true);
+    try {
+      const bilde = await lagKortbilde(
+        buildFullUrl(selectedForCard.id),
+        { tittel: kortTittel || displayName(selectedForCard.id), undertekst: kortUndertekst, smatekst: kortSmatekst },
+        qrValg.farge
+      );
+      lastNed(bilde, filnavn(selectedForCard.id, 'kort', 'png'));
+    } catch (err) {
+      showToast('Kunne ikke lage bildet av kortet');
+    } finally {
+      setLagerKortbilde(false);
+    }
+  };
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -622,6 +676,35 @@ export default function App() {
       return true;
     }
     return false;
+  };
+
+  // Setter trykktallet for ett kort tilbake til 0.
+  const handleResetClicks = async (item: RedirectItem) => {
+    const antall = item.clicks || 0;
+    if (!confirm(`Nullstille trykk for ${item.id}? ${antall} trykk blir satt til 0, og det kan ikke angres.`)) return;
+
+    const client = getSupabaseClient();
+    if (client) {
+      try {
+        const { data, error } = await client.from('redirects').update({ clicks: 0 }).eq('id', item.id).select('id');
+        if (error || !data || data.length === 0) {
+          showToast('Kunne ikke nullstille. Er du logget inn som admin?');
+          return;
+        }
+      } catch (err) {
+        showToast('Kunne ikke nullstille. Sjekk nettet og prøv igjen.');
+        return;
+      }
+    }
+
+    const updated = redirects.map(r => r.id === item.id ? { ...r, clicks: 0 } : r);
+    setRedirects(updated);
+    try {
+      localStorage.setItem('mock_redirects', JSON.stringify(updated));
+    } catch (e) {}
+    if (selectedForCard?.id === item.id) setSelectedForCard({ ...selectedForCard, clicks: 0 });
+    if (editingItem?.id === item.id) setEditingItem({ ...editingItem, clicks: 0 });
+    showToast(`Nullstilte trykk for ${item.id}`);
   };
 
   const openEditModal = (item: RedirectItem) => {
@@ -905,17 +988,13 @@ export default function App() {
   );
 
   const urlPresets = (set: (v: string) => void) => (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0 text-sm">
       <span className="text-subtle">Fyll inn:</span>
-      <button type="button" onClick={() => set('https://search.google.com/local/writereview?placeid=')} className="text-accent hover:underline cursor-pointer">
-        Google-anmeldelse (Place ID)
-      </button>
-      <button type="button" onClick={() => set('https://maps.app.goo.gl/')} className="text-accent hover:underline cursor-pointer">
-        Google Maps
-      </button>
-      <button type="button" onClick={() => set('https://instagram.com/')} className="text-accent hover:underline cursor-pointer">
-        Instagram
-      </button>
+      {FYLL_INN.map(f => (
+        <button key={f.navn} type="button" onClick={() => set(f.url)} className="py-1.5 text-accent hover:underline cursor-pointer">
+          {f.navn}
+        </button>
+      ))}
     </div>
   );
 
@@ -1331,8 +1410,42 @@ export default function App() {
             {selectedForCard ? (
               <div className="mt-10 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] gap-10 lg:gap-14 items-start">
                 {/* Kortet slik det blir trykt (85,6 × 54 mm) */}
-                <div className="flex justify-center lg:justify-start">
-                  <CardFace name={displayName(selectedForCard.id)} qr={cardQrDataUrl} className="max-w-[30rem]" />
+                <div className="space-y-8">
+                  <div className="flex justify-center lg:justify-start">
+                    <CardFace
+                      name={kortTittel || displayName(selectedForCard.id)}
+                      sub={kortUndertekst}
+                      small={kortSmatekst}
+                      qr={cardQrDataUrl}
+                      className="max-w-[30rem]"
+                    />
+                  </div>
+
+                  <fieldset className="max-w-[30rem] space-y-4">
+                    <legend className="text-sm font-medium text-muted mb-3">Tekst på kortbildet</legend>
+                    <div>
+                      <label htmlFor="kort-tittel" className={labelCls}>Navn</label>
+                      <input id="kort-tittel" type="text" value={kortTittel} maxLength={40} onChange={(e) => setKortTittel(e.target.value)} className={inputCls} />
+                    </div>
+                    <div>
+                      <label htmlFor="kort-under" className={labelCls}>Undertekst</label>
+                      <input id="kort-under" type="text" value={kortUndertekst} maxLength={60} onChange={(e) => setKortUndertekst(e.target.value)} className={inputCls} />
+                    </div>
+                    <div>
+                      <label htmlFor="kort-sma" className={labelCls}>Småtekst</label>
+                      <input id="kort-sma" type="text" value={kortSmatekst} maxLength={90} onChange={(e) => setKortSmatekst(e.target.value)} className={inputCls} />
+                    </div>
+                    {(kortUndertekst !== STANDARD_UNDERTEKST || kortSmatekst !== STANDARD_SMATEKST || kortTittel !== displayName(selectedForCard.id)) && (
+                      <button
+                        type="button"
+                        onClick={() => { setKortTittel(displayName(selectedForCard.id)); setKortUndertekst(STANDARD_UNDERTEKST); setKortSmatekst(STANDARD_SMATEKST); }}
+                        className={btnGhost}
+                      >
+                        Tilbakestill teksten
+                      </button>
+                    )}
+                    <p className="text-sm text-subtle">Teksten brukes bare i bildet du laster ned. Kortet og lenken endres ikke.</p>
+                  </fieldset>
                 </div>
 
                 <div className="space-y-8">
@@ -1353,18 +1466,97 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="border-t border-line pt-6 flex flex-wrap gap-2">
-                    {cardQrDataUrl && (
-                      <a href={cardQrDataUrl} download={`qr-${selectedForCard.id}.png`} className={btnPrimary}>
-                        <Download className="w-4 h-4" /> Last ned QR (PNG)
-                      </a>
-                    )}
-                    <button onClick={simulateNfcTap} disabled={isSimulatingNfc} className={btnSecondary}>
-                      <Smartphone className="w-4 h-4" />
-                      {isSimulatingNfc ? 'Tester …' : 'Test et trykk'}
-                    </button>
+                  <div>
+                    <h2 className="text-sm font-medium text-muted">Trykk</h2>
+                    <p className="mt-1.5 text-2xl font-semibold tabular-nums">{selectedForCard.clicks || 0}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button onClick={simulateNfcTap} disabled={isSimulatingNfc} className={btnSecondary}>
+                        <Smartphone className="w-4 h-4" />
+                        {isSimulatingNfc ? 'Tester …' : 'Test et trykk'}
+                      </button>
+                      <button onClick={() => handleResetClicks(selectedForCard)} disabled={!selectedForCard.clicks} className={btnDanger}>
+                        <RotateCcw className="w-4 h-4" /> Nullstill
+                      </button>
+                    </div>
+                    <p className="text-sm text-subtle mt-2">Et testtrykk telles med i statistikken.</p>
                   </div>
-                  <p className="text-sm text-subtle -mt-4">Et testtrykk telles med i statistikken.</p>
+
+                  <div className="border-t border-line pt-6 space-y-5">
+                    <h2 className="font-semibold">QR-kode</h2>
+
+                    <fieldset>
+                      <legend className={labelCls}>Farge</legend>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {QR_FARGER.map(f => (
+                          <button
+                            key={f.farge}
+                            type="button"
+                            onClick={() => setQrValg({ ...qrValg, farge: f.farge })}
+                            aria-pressed={qrValg.farge === f.farge}
+                            className={`${btn} border ${qrValg.farge === f.farge ? 'border-ink bg-hover text-ink' : 'border-line text-muted hover:bg-hover'}`}
+                          >
+                            <span className="w-4 h-4 rounded-sm border border-black/10" style={{ background: f.farge }} aria-hidden="true" />
+                            {f.navn}
+                          </button>
+                        ))}
+                        <label className={`${btn} border ${QR_FARGER.some(f => f.farge === qrValg.farge) ? 'border-line text-muted hover:bg-hover' : 'border-ink bg-hover text-ink'}`}>
+                          <input
+                            type="color"
+                            value={qrValg.farge}
+                            onChange={(e) => setQrValg({ ...qrValg, farge: e.target.value.toLowerCase() })}
+                            className="w-5 h-5 p-0 border-0 bg-transparent cursor-pointer"
+                            aria-label="Velg egen farge"
+                          />
+                          Egen
+                        </label>
+                      </div>
+                      {forLysFarge(qrValg.farge) && (
+                        <p className="mt-2 text-sm text-ink border-l-2 border-warn pl-3">
+                          Fargen er lys. Noen telefoner klarer ikke å skanne koden. Velg en mørkere farge.
+                        </p>
+                      )}
+                    </fieldset>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="qr-storrelse" className={labelCls}>Størrelse</label>
+                        <select
+                          id="qr-storrelse"
+                          value={qrValg.storrelse}
+                          onChange={(e) => setQrValg({ ...qrValg, storrelse: Number(e.target.value) })}
+                          className={`${inputCls} cursor-pointer`}
+                        >
+                          {QR_STORRELSER.map(n => <option key={n} value={n}>{n} px</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="qr-kant" className={labelCls}>Hvit kant</label>
+                        <select
+                          id="qr-kant"
+                          value={qrValg.kant}
+                          onChange={(e) => setQrValg({ ...qrValg, kant: Number(e.target.value) })}
+                          className={`${inputCls} cursor-pointer`}
+                        >
+                          {QR_KANTER.map(k => <option key={k.kant} value={k.kant}>{k.navn}</option>)}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {cardQrDataUrl && (
+                        <a href={cardQrDataUrl} download={filnavn(selectedForCard.id, 'qr', 'png')} className={btnPrimary}>
+                          <Download className="w-4 h-4" /> QR som PNG
+                        </a>
+                      )}
+                      <button type="button" onClick={downloadQrSvg} className={btnSecondary}>
+                        <Download className="w-4 h-4" /> QR som SVG
+                      </button>
+                      <button type="button" onClick={downloadCardImage} disabled={lagerKortbilde} className={btnSecondary}>
+                        <ImageDown className="w-4 h-4" /> {lagerKortbilde ? 'Lager bilde …' : 'Bilde av kortet'}
+                      </button>
+                    </div>
+                    <p className="text-sm text-subtle">SVG blir skarp i alle størrelser og passer best til trykk. Bildet av kortet er 85,6 × 54 mm i 600 dpi.</p>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -1524,6 +1716,15 @@ export default function App() {
                   ) : (
                     <p className="mt-1.5 text-sm text-subtle">Endre bare ID-en hvis kortet ikke er programmert ennå.</p>
                   )}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 border-t border-line pt-4">
+                  <p className="text-sm">
+                    <span className="text-muted">Trykk:</span> <span className="font-semibold tabular-nums">{editingItem.clicks || 0}</span>
+                  </p>
+                  <button type="button" onClick={() => handleResetClicks(editingItem)} disabled={!editingItem.clicks} className={btnGhost}>
+                    <RotateCcw className="w-4 h-4" /> Nullstill trykk
+                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-2">
