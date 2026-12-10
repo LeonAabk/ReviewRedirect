@@ -59,3 +59,47 @@ test('datoformat og hjelpere', () => {
   assert.equal(dagerMellom('2026-11-30', '2026-12-10'), 10);
   assert.deepEqual([0, 1, 3, 7, 12, 51].map(pentTak), [1, 1, 5, 10, 20, 100]);
 });
+
+import { kundeOversikt, lesKundeNokkel, visningsnavn } from '../src/lib/statistikk.ts';
+
+test('kundeOversikt regner ut tall for kundesiden', () => {
+  const o = kundeOversikt({
+    navn: 'Heim Hamar',
+    logg_fra: '2026-12-09T23:30:00+00:00',
+    kort: [{ id: 'heim-1', totalt: 40 }, { id: 'heim-2', totalt: 7 }, { id: 'heim-3', totalt: 0 }],
+    dager: [
+      { kort: 'heim-2', dag: '2026-12-10', antall: 3 },
+      { kort: 'heim-1', dag: '2026-12-01', antall: 2 },
+      { kort: 'heim-1', dag: '2026-10-01', antall: 9 },
+    ],
+  }, '2026-12-10');
+  assert.equal(o.navn, 'Heim Hamar');
+  assert.equal(o.totalt, 47);
+  assert.equal(o.siste7, 3);
+  assert.equal(o.siste30, 5);
+  assert.equal(o.dager30.length, 30);
+  assert.equal(o.uker12.length, 12);
+  assert.equal(o.loggFra, '2026-12-10'); // norsk tid
+  assert.deepEqual(o.kort.map((k) => [k.id, k.siste30]), [['heim-2', 3], ['heim-1', 2], ['heim-3', 0]]);
+});
+
+test('kundeOversikt tåler tomt og ugyldig svar', () => {
+  assert.equal(kundeOversikt(null, '2026-12-10'), null);
+  assert.equal(kundeOversikt({}, '2026-12-10'), null);
+  const tom = kundeOversikt({ navn: 'X', logg_fra: null, kort: [], dager: [] }, '2026-12-10');
+  assert.equal(tom.totalt, 0);
+  assert.equal(tom.loggFra, null);
+});
+
+test('lesKundeNokkel godtar bare gyldige nøkler', () => {
+  const n = 'a'.repeat(16) + '0123456789abcdef';
+  assert.equal(lesKundeNokkel('#' + n), n);
+  assert.equal(lesKundeNokkel('#k=' + n.toUpperCase()), n);
+  assert.equal(lesKundeNokkel('#kort'), null);
+  assert.equal(lesKundeNokkel(''), null);
+  assert.equal(lesKundeNokkel('#' + n + '<script>'), null);
+});
+
+test('visningsnavn', () => {
+  assert.equal(visningsnavn('kafe-hansen_1'), 'Kafe hansen 1');
+});

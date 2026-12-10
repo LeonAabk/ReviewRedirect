@@ -115,3 +115,56 @@ export function pentTak(maks: number): number {
   for (const f of [1, 2, 5, 10]) if (f * p >= maks) return f * p;
   return 10 * p;
 }
+
+// 'kafe-hansen-1' -> 'Kafe hansen 1'
+export function visningsnavn(id: string): string {
+  const ord = id.replace(/[-_]+/g, ' ').trim();
+  return ord.charAt(0).toUpperCase() + ord.slice(1);
+}
+
+export interface KortTall {
+  id: string;
+  totalt: number;
+  siste30: number;
+}
+
+export interface KundeOversikt {
+  navn: string;
+  totalt: number;
+  siste7: number;
+  siste30: number;
+  dager30: DagPunkt[];
+  uker12: DagPunkt[];
+  kort: KortTall[];
+  // Første dag med trykk per dag, eller null hvis loggen er tom
+  loggFra: string | null;
+}
+
+// Gjør om svaret fra kunde_statistikk til det kundesiden viser. null = ugyldig lenke.
+export function kundeOversikt(svar: any, idag: string): KundeOversikt | null {
+  if (!svar || typeof svar !== 'object' || typeof svar.navn !== 'string') return null;
+  const rader = rensRader(svar.dager);
+  const p30 = perKort(rader, 30, idag);
+  const kort: KortTall[] = (Array.isArray(svar.kort) ? svar.kort : [])
+    .filter((k: any) => k && typeof k.id === 'string')
+    .map((k: any) => ({ id: k.id, totalt: Number(k.totalt) || 0, siste30: p30.get(k.id) || 0 }))
+    .sort((a: KortTall, b: KortTall) => b.siste30 - a.siste30 || b.totalt - a.totalt || a.id.localeCompare(b.id));
+  const dager30 = dagSerie(rader, 30, idag);
+  const loggFra = typeof svar.logg_fra === 'string' && svar.logg_fra ? osloDag(new Date(svar.logg_fra)) : null;
+  return {
+    navn: svar.navn,
+    totalt: kort.reduce((s, k) => s + k.totalt, 0),
+    siste7: sum(dagSerie(rader, 7, idag)),
+    siste30: sum(dager30),
+    dager30,
+    uker12: ukeSerie(rader, 12, idag),
+    kort,
+    loggFra,
+  };
+}
+
+// Henter nøkkelen fra kundelenken (kunde.html#nøkkel). Godtar bare 32–64 tegn a–z og 0–9.
+export function lesKundeNokkel(hash: string): string | null {
+  const n = decodeURIComponent((hash || '').replace(/^#/, '').replace(/^k=/, '')).trim().toLowerCase();
+  return /^[a-z0-9]{32,64}$/.test(n) ? n : null;
+}

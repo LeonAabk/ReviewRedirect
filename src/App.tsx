@@ -32,6 +32,7 @@ import { FYLL_INN, QR_FARGER, QR_STORRELSER, QR_KANTER, lesQrValg, forLysFarge, 
 import { lagKortbilde, lastNed } from './lib/kortbilde';
 import { rensRader, dagSerie, perKort, sum, osloDag, dagerMellom, langDato, LOGG_START, type DagRad } from './lib/statistikk';
 import TrykkGraf from './components/TrykkGraf';
+import Mark from './components/Mark';
 
 interface RedirectItem {
   id: string;
@@ -39,6 +40,13 @@ interface RedirectItem {
   clicks: number;
   created_at?: string;
   kunde_id?: string | null;
+}
+
+interface Kunde {
+  id: string;
+  navn: string;
+  token: string;
+  created_at?: string;
 }
 
 const PLACE_ID_FINDER_URL = 'https://developers.google.com/maps/documentation/javascript/examples/places-placeid-finder';
@@ -62,17 +70,6 @@ interface SupabaseConfig {
   url: string;
   key: string;
   customDomain: string;
-}
-
-// Logomerke: et kort med NFC-buer, tegnet med samme strek som ikonene.
-function Mark({ className = '' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <rect x="2.5" y="5.5" width="13" height="13" rx="2" />
-      <path d="M18.5 9.5a4 4 0 0 1 0 5" />
-      <path d="M20.5 7.5a7 7 0 0 1 0 9" />
-    </svg>
-  );
 }
 
 // Kortet slik det blir trykt (85,6 × 54 mm).
@@ -105,7 +102,7 @@ export default function App() {
   const [enteredEmail, setEnteredEmail] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'nfc'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'nfc' | 'kunder'>('dashboard');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [redirects, setRedirects] = useState<RedirectItem[]>([]);
   const [slugInput, setSlugInput] = useState('');
@@ -155,6 +152,10 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   // Trykk per dag fra Supabase (bare for innlogget admin). null = ikke hentet / ikke tilgjengelig.
   const [dagRader, setDagRader] = useState<DagRad[] | null>(null);
+  // Kunder (bare for innlogget admin). null = ikke hentet / tabellen finnes ikke.
+  const [kunder, setKunder] = useState<Kunde[] | null>(null);
+  const [nyKundeNavn, setNyKundeNavn] = useState('');
+  const [velgKortFor, setVelgKortFor] = useState<string | null>(null);
 
   // Redigering av destinasjons-URL og Kort-ID
   const [editingItem, setEditingItem] = useState<RedirectItem | null>(null);
@@ -259,8 +260,12 @@ export default function App() {
     const client = getSupabaseClient();
     if (!client) return;
     try {
-      const { data, error } = await client.rpc('trykk_per_dag', { p_dager: 400 });
-      if (!error) setDagRader(rensRader(data));
+      const [stat, kund] = await Promise.all([
+        client.rpc('trykk_per_dag', { p_dager: 400 }),
+        client.from('kunder').select('id, navn, token, created_at').order('navn'),
+      ]);
+      if (!stat.error) setDagRader(rensRader(stat.data));
+      if (!kund.error && Array.isArray(kund.data)) setKunder(kund.data as Kunde[]);
     } catch (e) {}
   };
 
@@ -836,6 +841,71 @@ export default function App() {
     await loadLiveRedirects();
   };
 
+  // ---------- Kunder ----------
+  const kundeLenke = (k: Kunde) => buildFullUrl('x').replace(/r\.html\?id=x$/, '') + 'kunde.html#' + k.token;
+  const kundeNavn = (id?: string | null) => (id && kunder?.find(k => k.id === id)?.navn) || '';
+
+  const handleNyKunde = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const navn = nyKundeNavn.trim();
+    const client = getSupabaseClient();
+    if (!navn || !client) return;
+    const { data, error } = await client.from('kunder').insert({ navn }).select('id, navn, token, created_at').single();
+    if (error || !data) { showToast('Kunne ikke lage kunden. Er du logget inn som admin?'); return; }
+    setKunder(prev => [...(prev || []), data as Kunde].sort((a, b) => a.navn.localeCompare(b.navn, 'no')));
+    setNyKundeNavn('');
+    setVelgKortFor((data as Kunde).id);
+    showToast(`La til ${navn}. Velg kortene som hører til.`);
+  };
+
+  const handleKortKunde = async (cardId: string, kundeId: string | null) => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data, error } = await client.from('redirects').update({ kunde_id: kundeId }).eq('id', cardId).select('id');
+    if (error || !data || data.length === 0) { showToast('Kunne ikke lagre. Er du logget inn som admin?'); return; }
+    setRedirects(prev => prev.map(r => r.id === cardId ? { ...r, kunde_id: kundeId } : r));
+  };
+
+  const handleEndreKundeNavn = async (k: Kunde) => {
+    const navn = (prompt('Nytt navn på kunden', k.navn) || '').trim();
+    const client = getSupabaseClient();
+    if (!navn || navn === k.navn || !client) return;
+    const { error } = await client.from('kunder').update({ navn }).eq('id', k.id);
+    if (error) { showToast('Kunne ikke endre navnet.'); return; }
+    setKunder(prev => (prev || []).map(x => x.id === k.id ? { ...x, navn } : x).sort((a, b) => a.navn.localeCompare(b.navn, 'no')));
+    showToast('Navnet er endret');
+  };
+
+  const handleNyKundeLenke = async (k: Kunde) => {
+    if (!confirm(`Lage ny lenke for ${k.navn}? Den gamle lenken slutter å virke med en gang.`)) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+    const token = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+    const { error } = await client.from('kunder').update({ token }).eq('id', k.id);
+    if (error) { showToast('Kunne ikke lage ny lenke.'); return; }
+    setKunder(prev => (prev || []).map(x => x.id === k.id ? { ...x, token } : x));
+    showToast('Ny lenke laget. Husk å sende den til kunden.');
+  };
+
+  const handleSlettKunde = async (k: Kunde) => {
+    if (!confirm(`Slette kunden ${k.navn}? Kortene virker som før, men kundelenken slutter å virke.`)) return;
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { error } = await client.from('kunder').delete().eq('id', k.id);
+    if (error) { showToast('Kunne ikke slette kunden.'); return; }
+    setKunder(prev => (prev || []).filter(x => x.id !== k.id));
+    setRedirects(prev => prev.map(r => r.kunde_id === k.id ? { ...r, kunde_id: null } : r));
+    showToast(`Slettet ${k.navn}`);
+  };
+
+  const handleKopierKundeLenke = (k: Kunde) => {
+    navigator.clipboard.writeText(kundeLenke(k)).then(() => {
+      setIsCopiedId('kunde:' + k.id);
+      showToast(`Kopierte lenken til ${k.navn}`);
+      setTimeout(() => setIsCopiedId(null), 2000);
+    });
+  };
+
   const handleCopyLink = (id: string) => {
     const url = buildFullUrl(id);
     navigator.clipboard.writeText(url).then(() => {
@@ -1165,11 +1235,12 @@ export default function App() {
       <header className="bg-surface border-b border-line sticky top-0 z-40">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 sm:gap-6 min-w-0">
-            <span className="flex items-center gap-2 font-semibold tracking-tight whitespace-nowrap"><Mark className="w-5 h-5 text-accent" /><span>ReviewRedirect</span></span>
+            <span className="flex items-center gap-2 font-semibold tracking-tight whitespace-nowrap"><Mark className="w-5 h-5 text-accent" /><span className="hidden sm:inline">ReviewRedirect</span></span>
             <nav className="flex items-center gap-1 h-14" aria-label="Hovedmeny">
               {([
                 ['dashboard', 'Kort'],
                 ['nfc', 'QR og trykk'],
+                ['kunder', 'Kunder'],
               ] as const).map(([tab, label]) => (
                 <button
                   key={tab}
@@ -1353,7 +1424,9 @@ export default function App() {
                         <div className="flex items-baseline justify-between gap-3">
                           <span className="min-w-0">
                             <span className="block font-medium truncate">{displayName(item.id)}</span>
-                            <span className="block font-mono text-xs text-subtle truncate">{item.id}</span>
+                            <span className="block font-mono text-xs text-subtle truncate">
+                              {item.id}{kundeNavn(item.kunde_id) && <span className="font-sans"> · {kundeNavn(item.kunde_id)}</span>}
+                            </span>
                           </span>
                           <span className="text-sm text-muted tabular-nums shrink-0 text-right">
                             {item.clicks || 0} trykk
@@ -1399,7 +1472,9 @@ export default function App() {
                           <tr key={item.id} className="hover:bg-hover/60">
                             <td className="py-3 px-4 whitespace-nowrap">
                               <span className="block font-medium">{displayName(item.id)}</span>
-                              <span className="block font-mono text-xs text-subtle">{item.id}</span>
+                              <span className="block font-mono text-xs text-subtle">
+                                {item.id}{kundeNavn(item.kunde_id) && <span className="font-sans"> · {kundeNavn(item.kunde_id)}</span>}
+                              </span>
                             </td>
                             <td className="py-3 px-4 max-w-0 w-full">
                               <a href={item.google_url} target="_blank" rel="noreferrer" className="block truncate text-muted hover:text-ink hover:underline" title={item.google_url}>
@@ -1436,6 +1511,140 @@ export default function App() {
                 </>
               )}
             </section>
+          </div>
+        )}
+
+        {activeTab === 'kunder' && (
+          <div className="space-y-10">
+            <section>
+              <h1 className="text-2xl font-semibold tracking-tight">Kunder</h1>
+              <p className="mt-2 text-muted max-w-2xl">
+                Samle kortene til en bedrift og send dem en lenke der de ser hvor mye kortene brukes.
+                Kundelenken viser bare trykk, ikke hvor kortene sender gjestene.
+              </p>
+            </section>
+
+            {kunder === null ? (
+              <p className="text-muted border-l-2 border-warn pl-3 max-w-2xl">
+                Fant ikke kundelisten. Logg inn på nytt, eller kjør <span className="font-mono text-ink">supabase/statistikk.sql</span> i Supabase.
+              </p>
+            ) : (
+              <>
+                <section aria-labelledby="ny-kunde-heading" className="border-t border-line pt-8">
+                  <h2 id="ny-kunde-heading" className="text-lg font-semibold">Ny kunde</h2>
+                  <form onSubmit={handleNyKunde} className="mt-4 flex flex-col sm:flex-row gap-3 max-w-xl">
+                    <div className="flex-1">
+                      <label htmlFor="ny-kunde" className="sr-only">Navn på bedriften</label>
+                      <input
+                        id="ny-kunde"
+                        value={nyKundeNavn}
+                        onChange={(e) => setNyKundeNavn(e.target.value)}
+                        placeholder="Navn på bedriften, f.eks. Heim Hamar"
+                        className={inputCls}
+                        required
+                      />
+                    </div>
+                    <button type="submit" className={btnPrimary}><Plus className="w-4 h-4" /> Legg til</button>
+                  </form>
+                </section>
+
+                <section aria-labelledby="kunder-heading" className="border-t border-line pt-8">
+                  <h2 id="kunder-heading" className="text-lg font-semibold">
+                    Alle kunder <span className="text-muted font-normal tabular-nums">{kunder.length}</span>
+                  </h2>
+                  {(() => {
+                    const utenKunde = redirects.filter(r => !r.kunde_id).length;
+                    return utenKunde > 0 && kunder.length > 0 ? (
+                      <p className="mt-1 text-sm text-subtle">{utenKunde} av {redirects.length} kort har ingen kunde.</p>
+                    ) : null;
+                  })()}
+
+                  {kunder.length === 0 ? (
+                    <p className="mt-6 py-10 text-center text-muted border border-dashed border-line rounded-lg">
+                      Ingen kunder ennå. Legg til den første over.
+                    </p>
+                  ) : (
+                    <ul className="mt-5 divide-y divide-line border-y border-line">
+                      {kunder.map((k) => {
+                        const kort = redirects.filter(r => r.kunde_id === k.id);
+                        const trykk30 = kort.reduce((sum, r) => sum + siste30(r.id), 0);
+                        const apen = velgKortFor === k.id;
+                        return (
+                          <li key={k.id} className="py-5">
+                            <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="font-medium">{k.navn}</p>
+                                <p className="text-sm text-muted tabular-nums">
+                                  {kort.length} kort · {trykk30} trykk siste 30 dager
+                                </p>
+                                {kort.length > 0 && !apen && (
+                                  <p className="mt-1 font-mono text-xs text-subtle break-words">{kort.map(r => r.id).join(', ')}</p>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-2 md:justify-end shrink-0">
+                                <button onClick={() => handleKopierKundeLenke(k)} className={btnSecondary}>
+                                  {isCopiedId === 'kunde:' + k.id ? <Check className="w-4 h-4 text-ok" /> : <Copy className="w-4 h-4" />}
+                                  {isCopiedId === 'kunde:' + k.id ? 'Kopiert' : 'Kopier kundelenke'}
+                                </button>
+                                <a href={kundeLenke(k)} target="_blank" rel="noreferrer" className={btnSecondary}>
+                                  <ExternalLink className="w-4 h-4" /> Åpne
+                                </a>
+                                <button onClick={() => setVelgKortFor(apen ? null : k.id)} aria-expanded={apen} className={btnSecondary}>
+                                  {apen ? 'Ferdig' : 'Velg kort'}
+                                </button>
+                              </div>
+                            </div>
+
+                            {apen && (
+                              <div className="mt-4 rounded-lg border border-line bg-surface p-4">
+                                <fieldset>
+                                  <legend className="text-sm font-medium">Kort som hører til {k.navn}</legend>
+                                  <div className="mt-3 grid sm:grid-cols-2 gap-x-6">
+                                    {redirects.map(r => {
+                                      const annen = r.kunde_id && r.kunde_id !== k.id ? kundeNavn(r.kunde_id) : '';
+                                      return (
+                                        <label key={r.id} className="flex items-start gap-3 py-2 min-h-11 cursor-pointer">
+                                          <input
+                                            type="checkbox"
+                                            checked={r.kunde_id === k.id}
+                                            onChange={(e) => handleKortKunde(r.id, e.target.checked ? k.id : null)}
+                                            className="mt-1 w-4 h-4 accent-accent cursor-pointer"
+                                          />
+                                          <span className="min-w-0">
+                                            <span className="block text-sm">{displayName(r.id)}</span>
+                                            <span className="block font-mono text-xs text-subtle truncate">
+                                              {r.id}{annen && <span className="font-sans"> · hører til {annen}</span>}
+                                            </span>
+                                          </span>
+                                        </label>
+                                      );
+                                    })}
+                                  </div>
+                                </fieldset>
+                                <div className="mt-4 pt-4 border-t border-line flex flex-wrap gap-2">
+                                  <button onClick={() => handleEndreKundeNavn(k)} className={btnGhost}>
+                                    <Pencil className="w-4 h-4" /> Endre navn
+                                  </button>
+                                  <button onClick={() => handleNyKundeLenke(k)} className={btnGhost}>
+                                    <RefreshCw className="w-4 h-4" /> Ny lenke
+                                  </button>
+                                  <button onClick={() => handleSlettKunde(k)} className={btnDanger}>
+                                    <Trash2 className="w-4 h-4" /> Slett kunde
+                                  </button>
+                                </div>
+                                <p className="mt-2 text-sm text-subtle">
+                                  Ny lenke: bruk den hvis lenken er sendt til feil person. Den gamle slutter å virke.
+                                </p>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              </>
+            )}
           </div>
         )}
 
