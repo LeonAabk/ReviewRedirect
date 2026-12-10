@@ -1,0 +1,61 @@
+name: Reservekopi og helsesjekk
+
+# Hver time:
+# 1. Henter alle kort fra Supabase. Det holder også gratisprosjektet aktivt, så det ikke settes på pause.
+# 2. Har kortene endret seg, lagres ny public/redirects.json og siden publiseres på nytt.
+# 3. Sjekker at den publiserte reservekopien kan hentes.
+# Feiler noe, blir kjøringen rød og GitHub sender e-post.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: 'reservekopi'
+  cancel-in-progress: false
+
+jobs:
+  reservekopi:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Hent kort fra Supabase
+        id: eksport
+        continue-on-error: true
+        run: node scripts/eksporter-redirects.mjs
+
+      - name: Lagre og publiser hvis kortene er endret
+        if: steps.eksport.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- public/redirects.json; then
+            echo "Ingen endringer i kortene."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add public/redirects.json
+          git commit -m "Oppdater reservekopi av kortene fra Supabase"
+          git push
+          # Push fra GITHUB_TOKEN starter ikke deploy av seg selv, så den startes her.
+          gh workflow run deploy.yml --ref "${{ github.ref_name }}"
+
+      - name: Sjekk at publisert reservekopi virker
+        run: |
+          curl -fsS --retry 3 --retry-delay 10 https://aabakstudio.com/ReviewRedirect/redirects.json -o live.json
+          node -e 'const l=JSON.parse(require("fs").readFileSync("live.json","utf8")); if(!Array.isArray(l)||!l.length) throw new Error("Tom reservekopi"); console.log("Publisert reservekopi OK:", l.length, "kort")'
+          curl -fsS -o /dev/null https://aabakstudio.com/ReviewRedirect/r.html && echo "r.html OK"
+
+      - name: Varsle hvis Supabase feilet
+        if: steps.eksport.outcome != 'success'
+        run: |
+          echo "::error::Fikk ikke hentet kort fra Supabase. Kortene virker fortsatt via reservekopien, men sjekk Supabase (er prosjektet satt på pause?)."
+          exit 1

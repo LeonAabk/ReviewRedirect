@@ -4,8 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Videresender...</title>
-  <!-- Offisiell Supabase JS CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="preconnect" href="https://eqdxlbhupyvvfhoomliu.supabase.co" crossorigin>
   <style>
     * {
       box-sizing: border-box;
@@ -346,6 +345,70 @@
       }
     }
 
+    // Tidsgrenser: Supabase får kort tid, slik at gjesten aldri venter lenge.
+    const SUPABASE_TIMEOUT_MS = 1500;
+    const RESERVE_TIMEOUT_MS = 5000;
+
+    // fetch med tidsgrense. Avvises ved feil eller tidsavbrudd.
+    function fetchWithTimeout(url, options, ms) {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const opts = Object.assign({}, options || {});
+      if (ctrl) opts.signal = ctrl.signal;
+      return new Promise(function(resolve, reject) {
+        const timer = setTimeout(function() {
+          if (ctrl) ctrl.abort();
+          reject(new Error('Tidsavbrudd'));
+        }, ms);
+        fetch(url, opts).then(function(res) {
+          clearTimeout(timer);
+          resolve(res);
+        }, function(err) {
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+    }
+
+    // Finner kortet med nøyaktig samme ID (uten hensyn til store/små bokstaver).
+    function findCard(list, cleanId) {
+      if (!Array.isArray(list)) return null;
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (item && typeof item.id === 'string' && item.id.toLowerCase() === cleanId && item.google_url) {
+          return item;
+        }
+      }
+      return null;
+    }
+
+    // Oppslag direkte mot Supabase REST (uten supabase-js fra CDN).
+    // Gir { ok: true, item } ved svar (item kan være null), ellers { ok: false }.
+    function lookupSupabase(creds, cleanId) {
+      if (!creds || !creds.url || !creds.key || isPlaceholder(creds.url, creds.key)) {
+        return Promise.resolve({ ok: false });
+      }
+      const url = creds.url + '/rest/v1/redirects?select=id,google_url&limit=10&id=ilike.' + encodeURIComponent(cleanId);
+      return fetchWithTimeout(url, {
+        headers: { 'apikey': creds.key, 'Authorization': 'Bearer ' + creds.key }
+      }, SUPABASE_TIMEOUT_MS).then(function(res) {
+        if (!res.ok) return { ok: false };
+        return res.json().then(function(rows) {
+          return { ok: true, item: findCard(rows, cleanId) };
+        });
+      }).catch(function(err) {
+        console.warn('Supabase oppslag feilet:', err);
+        return { ok: false };
+      });
+    }
+
+    // Reservekopi publisert sammen med siden (oppdateres hver time fra Supabase).
+    function lookupReserve(cleanId) {
+      return fetchWithTimeout('redirects.json', { cache: 'no-cache' }, RESERVE_TIMEOUT_MS).then(function(res) {
+        if (!res.ok) return null;
+        return res.json().then(function(list) { return findCard(list, cleanId); });
+      }).catch(function() { return null; });
+    }
+
     // Utfører omdirigeringen og oppdaterer UI
     function performRedirectAndClose(url) {
       let targetUrl = (url || '').trim();
@@ -432,25 +495,25 @@
         }
       }
 
-      // 3. ANDRE PRIORITET: Supabase (direkte oppslag i skyen for alle enheter)
+      // 3. Supabase og reservekopien hentes samtidig, så reserven er klar hvis Supabase svikter.
       const creds = getActiveCredentials();
-      if (creds && creds.url && creds.key && !isPlaceholder(creds.url, creds.key) && typeof supabase !== 'undefined' && supabase.createClient) {
-        try {
-          const client = supabase.createClient(creds.url, creds.key);
-          const res = await client
-            .from('redirects')
-            .select('id, google_url, clicks')
-            .ilike('id', cleanId)
-            .maybeSingle();
+      const reservePromise = lookupReserve(cleanId);
+      const supa = await lookupSupabase(creds, cleanId);
 
-          if (!res.error && res.data && res.data.google_url) {
-            await countClick(creds, res.data.id);
-            performRedirectAndClose(res.data.google_url);
-            return;
-          }
-        } catch (e) {
-          console.warn('Supabase oppslag feilet:', e);
-        }
+      // 3a. Supabase svarte og kjenner kortet: bruk det (endringer gjelder med en gang).
+      if (supa.ok && supa.item) {
+        await countClick(creds, supa.item.id);
+        performRedirectAndClose(supa.item.google_url);
+        return;
+      }
+
+      // 3b. Supabase er nede, tregt eller mangler kortet: bruk reservekopien.
+      const reserve = await reservePromise;
+      if (reserve) {
+        // Prøv å telle bare hvis Supabase faktisk svarte. Gjesten venter aldri på dette.
+        if (supa.ok) countClick(creds, reserve.id);
+        performRedirectAndClose(reserve.google_url);
+        return;
       }
 
       // 4. TREDJE PRIORITET: Direkte oppslag mot felles server-API (/api/redirect/:id) dersom server kjører
