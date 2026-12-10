@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Lokal data for server.ts (lages automatisk)
+data/

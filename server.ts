@@ -56,9 +56,7 @@ app.get('/r.html', (req, res, next) => {
 
   const rHtmlPath = isProd
     ? path.resolve(__dirname, 'dist', 'r.html')
-    : (fs.existsSync(path.resolve(__dirname, 'public', 'r.html'))
-        ? path.resolve(__dirname, 'public', 'r.html')
-        : path.resolve(__dirname, 'r.html'));
+    : path.resolve(__dirname, 'public', 'r.html');
 
   if (fs.existsSync(rHtmlPath)) {
     let content = fs.readFileSync(rHtmlPath, 'utf-8');
