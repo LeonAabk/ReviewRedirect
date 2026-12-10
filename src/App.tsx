@@ -54,6 +54,36 @@ interface SupabaseConfig {
   customDomain: string;
 }
 
+// Logomerke: et kort med NFC-buer, tegnet med samme strek som ikonene.
+function Mark({ className = '' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="2.5" y="5.5" width="13" height="13" rx="2" />
+      <path d="M18.5 9.5a4 4 0 0 1 0 5" />
+      <path d="M20.5 7.5a7 7 0 0 1 0 9" />
+    </svg>
+  );
+}
+
+// Kortet slik det blir trykt (85,6 × 54 mm).
+function CardFace({ name, qr, className = '' }: { name: string; qr?: string; className?: string }) {
+  return (
+    <div className={`card-print w-full aspect-[1.586/1] rounded-[4.2%/6.6%] bg-white text-[#14171a] p-[6%] flex flex-col justify-between ${className}`}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <p className="card-name font-semibold leading-tight tracking-tight">{name}</p>
+          <p className="card-sub mt-1 text-[#4a5159]">Gi oss en anmeldelse</p>
+        </div>
+        <Nfc className="w-[9%] h-auto shrink-0" strokeWidth={1.5} aria-hidden="true" />
+      </div>
+      <div className="flex items-end justify-between gap-4">
+        <p className="card-small leading-snug text-[#4a5159] max-w-[55%]">Hold telefonen mot kortet, eller skann koden.</p>
+        {qr && <img src={qr} alt={`QR-kode for ${name}`} className="w-[30%] aspect-square" />}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [enteredPassword, setEnteredPassword] = useState('');
@@ -73,6 +103,15 @@ export default function App() {
   const [isCopiedId, setIsCopiedId] = useState<string | null>(null);
   const [selectedForCard, setSelectedForCard] = useState<RedirectItem | null>(null);
   const [cardQrDataUrl, setCardQrDataUrl] = useState<string>('');
+  const [loginQr, setLoginQr] = useState<string>('');
+
+  // QR-kode til innloggingsbildet: peker til denne siden.
+  useEffect(() => {
+    if (isUnlocked || loginQr) return;
+    QRCode.toDataURL(window.location.origin + window.location.pathname, { width: 320, margin: 0, color: { dark: '#14171a', light: '#ffffff' } })
+      .then(setLoginQr)
+      .catch(() => {});
+  }, [isUnlocked, loginQr]);
   const [isSimulatingNfc, setIsSimulatingNfc] = useState(false);
 
   // Root NFC omdirigering (?id=..., ?slug=..., ?card=..., ?kort=... eller #slug)
@@ -844,6 +883,8 @@ export default function App() {
   };
 
   const shortUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/, '');
+  const maxClicks = Math.max(1, ...redirects.map(r => r.clicks || 0));
+  const share = (c: number) => `${Math.max(2, Math.round(((c || 0) / maxClicks) * 100))}%`;
 
   const btn = 'inline-flex items-center justify-center gap-1.5 rounded-md text-sm font-medium transition-colors min-h-11 sm:min-h-9 px-3 cursor-pointer disabled:opacity-50 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
   const btnPrimary = `${btn} bg-ink text-surface hover:bg-ink/85`;
@@ -924,9 +965,10 @@ export default function App() {
     return (
       <div className="min-h-screen bg-page text-ink flex flex-col">
         {toast}
-        <main className="flex-1 flex items-center justify-center p-5">
+        <main className="flex-1 grid lg:grid-cols-2">
+          <div className="flex items-center justify-center p-5 sm:p-10">
           <div className="w-full max-w-sm">
-            <p className="text-sm font-semibold text-muted">ReviewRedirect</p>
+            <p className="flex items-center gap-2 text-sm font-semibold"><Mark className="w-5 h-5 text-accent" />ReviewRedirect</p>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight">Logg inn</h1>
             <p className="mt-2 text-muted">Bruk admin-kontoen din for å styre kortene.</p>
 
@@ -992,6 +1034,12 @@ export default function App() {
               Kortene på bordene virker uten innlogging.
             </p>
           </div>
+          </div>
+          <div className="hidden lg:flex items-center justify-center bg-surface border-l border-line p-16 overflow-hidden">
+            <div className="w-full max-w-md -rotate-3">
+              <CardFace name="Din bedrift" qr={loginQr} />
+            </div>
+          </div>
         </main>
       </div>
     );
@@ -1004,7 +1052,7 @@ export default function App() {
       <header className="bg-surface border-b border-line sticky top-0 z-40">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 sm:gap-6 min-w-0">
-            <span className="font-semibold tracking-tight whitespace-nowrap">ReviewRedirect</span>
+            <span className="flex items-center gap-2 font-semibold tracking-tight whitespace-nowrap"><Mark className="w-5 h-5 text-accent" /><span>ReviewRedirect</span></span>
             <nav className="flex items-center gap-1 h-14" aria-label="Hovedmeny">
               {([
                 ['dashboard', 'Kort'],
@@ -1015,7 +1063,7 @@ export default function App() {
                   onClick={() => setActiveTab(tab)}
                   aria-current={activeTab === tab ? 'page' : undefined}
                   className={`h-14 px-2 sm:px-3 text-sm font-medium whitespace-nowrap border-b-2 -mb-px transition-colors cursor-pointer ${
-                    activeTab === tab ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink'
+                    activeTab === tab ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'
                   }`}
                 >
                   {tab === 'nfc' ? (<><span className="sm:hidden">QR</span><span className="hidden sm:inline">{label}</span></>) : label}
@@ -1045,16 +1093,16 @@ export default function App() {
               <dl className="mt-4 flex flex-wrap gap-x-10 gap-y-4">
                 <div>
                   <dt className="text-sm text-muted">Kort i bruk</dt>
-                  <dd className="text-2xl font-semibold tabular-nums">{redirects.length}</dd>
+                  <dd className="text-3xl font-semibold tabular-nums tracking-tight">{redirects.length}</dd>
                 </div>
                 <div>
                   <dt className="text-sm text-muted">Trykk totalt</dt>
-                  <dd className="text-2xl font-semibold tabular-nums">{totalClicks}</dd>
+                  <dd className="text-3xl font-semibold tabular-nums tracking-tight">{totalClicks}</dd>
                 </div>
                 {mostPopular && (
                   <div className="min-w-0">
                     <dt className="text-sm text-muted">Mest brukt</dt>
-                    <dd className="text-2xl font-semibold truncate">
+                    <dd className="text-3xl font-semibold tracking-tight truncate">
                       {displayName(mostPopular.id)} <span className="text-muted font-normal tabular-nums">{mostPopular.clicks}</span>
                     </dd>
                   </div>
@@ -1151,10 +1199,16 @@ export default function App() {
                     {filteredRedirects.map((item) => (
                       <li key={item.id} className="py-4">
                         <div className="flex items-baseline justify-between gap-3">
-                          <span className="font-mono font-medium truncate">{item.id}</span>
+                          <span className="min-w-0">
+                            <span className="block font-medium truncate">{displayName(item.id)}</span>
+                            <span className="block font-mono text-xs text-subtle truncate">{item.id}</span>
+                          </span>
                           <span className="text-sm text-muted tabular-nums shrink-0">{item.clicks || 0} trykk</span>
                         </div>
-                        <a href={item.google_url} target="_blank" rel="noreferrer" className="mt-1 block text-sm text-muted truncate hover:text-ink hover:underline">
+                        <div className="mt-2 h-1 rounded-full bg-line overflow-hidden" aria-hidden="true">
+                          <div className="h-full rounded-full bg-accent" style={{ width: share(item.clicks) }} />
+                        </div>
+                        <a href={item.google_url} target="_blank" rel="noreferrer" className="mt-2 block text-sm text-muted truncate hover:text-ink hover:underline">
                           {shortUrl(item.google_url)}
                         </a>
                         <div className="mt-3 flex flex-wrap gap-2">
@@ -1187,13 +1241,23 @@ export default function App() {
                       <tbody className="divide-y divide-line">
                         {filteredRedirects.map((item) => (
                           <tr key={item.id} className="hover:bg-hover/60">
-                            <td className="py-3 px-4 font-mono font-medium whitespace-nowrap">{item.id}</td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className="block font-medium">{displayName(item.id)}</span>
+                              <span className="block font-mono text-xs text-subtle">{item.id}</span>
+                            </td>
                             <td className="py-3 px-4 max-w-0 w-full">
                               <a href={item.google_url} target="_blank" rel="noreferrer" className="block truncate text-muted hover:text-ink hover:underline" title={item.google_url}>
                                 {shortUrl(item.google_url)}
                               </a>
                             </td>
-                            <td className="py-3 px-4 text-right tabular-nums">{item.clicks || 0}</td>
+                            <td className="py-3 px-4">
+                              <div className="flex items-center justify-end gap-3">
+                                <div className="w-20 h-1 rounded-full bg-line overflow-hidden" aria-hidden="true">
+                                  <div className="h-full rounded-full bg-accent" style={{ width: share(item.clicks) }} />
+                                </div>
+                                <span className="w-8 text-right tabular-nums">{item.clicks || 0}</span>
+                              </div>
+                            </td>
                             <td className="py-2 px-3 whitespace-nowrap text-right">
                               <button onClick={() => openEditModal(item)} className={btnGhost}>Endre</button>
                               <button onClick={() => handleCopyLink(item.id)} className={btnGhost}>
@@ -1247,25 +1311,7 @@ export default function App() {
               <div className="mt-10 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] gap-10 lg:gap-14 items-start">
                 {/* Kortet slik det blir trykt (85,6 × 54 mm) */}
                 <div className="flex justify-center lg:justify-start">
-                  <div className="card-print w-full max-w-[30rem] aspect-[1.586/1] rounded-[4.2%/6.6%] bg-white text-[#14171a] p-[6%] flex flex-col justify-between">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0">
-                        <p className="text-[clamp(1.05rem,4.2vw,1.6rem)] font-semibold leading-tight tracking-tight">
-                          {displayName(selectedForCard.id)}
-                        </p>
-                        <p className="mt-1 text-[clamp(0.7rem,2.4vw,0.95rem)] text-[#4a5159]">Gi oss en anmeldelse</p>
-                      </div>
-                      <Nfc className="w-[9%] h-auto shrink-0 text-[#14171a]" strokeWidth={1.5} aria-hidden="true" />
-                    </div>
-                    <div className="flex items-end justify-between gap-4">
-                      <p className="text-[clamp(0.65rem,2.2vw,0.85rem)] leading-snug text-[#4a5159] max-w-[55%]">
-                        Hold telefonen mot kortet, eller skann koden.
-                      </p>
-                      {cardQrDataUrl && (
-                        <img src={cardQrDataUrl} alt={`QR-kode for ${selectedForCard.id}`} className="w-[30%] aspect-square" />
-                      )}
-                    </div>
-                  </div>
+                  <CardFace name={displayName(selectedForCard.id)} qr={cardQrDataUrl} className="max-w-[30rem]" />
                 </div>
 
                 <div className="space-y-8">
