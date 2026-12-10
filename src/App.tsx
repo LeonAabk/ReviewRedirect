@@ -23,7 +23,8 @@ import {
   LogOut,
   Pencil,
   RefreshCw,
-  Nfc
+  Nfc,
+  MapPin
 } from 'lucide-react';
 
 interface RedirectItem {
@@ -32,6 +33,8 @@ interface RedirectItem {
   clicks: number;
   created_at?: string;
 }
+
+const PLACE_ID_FINDER_URL = 'https://developers.google.com/maps/documentation/javascript/examples/places-placeid-finder';
 
 const DEFAULT_SUPABASE_URL = 'https://eqdxlbhupyvvfhoomliu.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_o7wt9THRQ8XQ2JNnw0a-Bg_aV4dWz9A';
@@ -1150,6 +1153,24 @@ export default function App() {
 
                 <div className="md:col-span-3">{urlPresets(setUrlInput)}</div>
 
+                <a
+                  href={PLACE_ID_FINDER_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="md:col-span-3 group flex items-start gap-3 rounded-lg border border-line bg-surface p-4 hover:border-accent transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  <MapPin className="w-5 h-5 mt-0.5 shrink-0 text-accent" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      Finn Place ID
+                      <ExternalLink className="w-3.5 h-3.5 text-subtle group-hover:text-accent" aria-hidden="true" />
+                    </span>
+                    <span className="block mt-0.5 text-sm text-muted">
+                      Søk opp bedriften i Googles Place ID Finder, kopier ID-en og lim den inn etter <span className="font-mono text-ink">placeid=</span> i «Sender til».
+                    </span>
+                  </span>
+                </a>
+
                 {slugInput.trim() && redirects.some(r => r.id.toLowerCase() === slugInput.trim().toLowerCase()) && (
                   <p className="md:col-span-3 text-sm text-ink border-l-2 border-warn pl-3">
                     <span className="font-mono">{slugInput.trim()}</span> finnes fra før. Lagrer du, får det kortet ny adresse.
@@ -1467,6 +1488,9 @@ export default function App() {
                   />
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                     {urlPresets(setEditUrlInput)}
+                    <a href={PLACE_ID_FINDER_URL} target="_blank" rel="noreferrer" className="text-sm text-accent hover:underline inline-flex items-center gap-1">
+                      Finn Place ID <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
                     {editUrlInput && (
                       <a
                         href={editUrlInput.startsWith('http') ? editUrlInput : `https://${editUrlInput}`}
