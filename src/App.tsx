@@ -30,12 +30,15 @@ import {
 } from 'lucide-react';
 import { FYLL_INN, QR_FARGER, QR_STORRELSER, QR_KANTER, lesQrValg, forLysFarge, filnavn, type QrValg } from './lib/qr-valg';
 import { lagKortbilde, lastNed } from './lib/kortbilde';
+import { rensRader, dagSerie, perKort, sum, osloDag, dagerMellom, langDato, LOGG_START, type DagRad } from './lib/statistikk';
+import TrykkGraf from './components/TrykkGraf';
 
 interface RedirectItem {
   id: string;
   google_url: string;
   clicks: number;
   created_at?: string;
+  kunde_id?: string | null;
 }
 
 const PLACE_ID_FINDER_URL = 'https://developers.google.com/maps/documentation/javascript/examples/places-placeid-finder';
@@ -108,7 +111,7 @@ export default function App() {
   const [slugInput, setSlugInput] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
-  const [sortBy, setSortBy] = useState<'recent' | 'clicks' | 'name'>('recent');
+  const [sortBy, setSortBy] = useState<'recent' | 'clicks' | 'siste30' | 'name'>('recent');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isCopiedId, setIsCopiedId] = useState<string | null>(null);
   const [selectedForCard, setSelectedForCard] = useState<RedirectItem | null>(null);
@@ -150,6 +153,8 @@ export default function App() {
   const [redirectStatus, setRedirectStatus] = useState<'loading' | 'success' | 'not_found'>('loading');
   const [redirectTargetUrl, setRedirectTargetUrl] = useState<string>('');
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  // Trykk per dag fra Supabase (bare for innlogget admin). null = ikke hentet / ikke tilgjengelig.
+  const [dagRader, setDagRader] = useState<DagRad[] | null>(null);
 
   // Redigering av destinasjons-URL og Kort-ID
   const [editingItem, setEditingItem] = useState<RedirectItem | null>(null);
@@ -249,6 +254,16 @@ export default function App() {
     }
   };
 
+  // Henter trykk per dag (siste 400 dager). Feiler stille hvis man ikke er admin.
+  const loadStats = async () => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    try {
+      const { data, error } = await client.rpc('trykk_per_dag', { p_dager: 400 });
+      if (!error) setDagRader(rensRader(data));
+    } catch (e) {}
+  };
+
   // Last live redirects fra Supabase (og synkroniser med felles server dersom den kjører)
   const loadLiveRedirects = async () => {
     // 1. Primærkilde: Supabase
@@ -259,6 +274,7 @@ export default function App() {
         if (!error && Array.isArray(data) && data.length > 0) {
           applyRedirectData(data);
           setIsConnectedToSupabase(true);
+          loadStats();
 
           // Hold også lokal express-server i sync dersom den kjører lokalt
           try {
@@ -681,16 +697,18 @@ export default function App() {
   // Setter trykktallet for ett kort tilbake til 0.
   const handleResetClicks = async (item: RedirectItem) => {
     const antall = item.clicks || 0;
-    if (!confirm(`Nullstille trykk for ${item.id}? ${antall} trykk blir satt til 0, og det kan ikke angres.`)) return;
+    if (!confirm(`Nullstille trykk for ${item.id}? ${antall} trykk og trykkhistorikken blir slettet, og det kan ikke angres.`)) return;
 
     const client = getSupabaseClient();
     if (client) {
       try {
-        const { data, error } = await client.from('redirects').update({ clicks: 0 }).eq('id', item.id).select('id');
-        if (error || !data || data.length === 0) {
+        // Nullstiller både totalen og trykk per dag
+        const { error } = await client.rpc('nullstill_trykk', { p_card_id: item.id });
+        if (error) {
           showToast('Kunne ikke nullstille. Er du logget inn som admin?');
           return;
         }
+        setDagRader(prev => prev ? prev.filter(r => r.card_id !== item.id) : prev);
       } catch (err) {
         showToast('Kunne ikke nullstille. Sjekk nettet og prøv igjen.');
         return;
@@ -941,6 +959,16 @@ export default function App() {
     }, 700);
   };
 
+  // Trykk over tid
+  const idag = osloDag();
+  const harStatistikk = dagRader !== null;
+  const siste30PerKort = perKort(dagRader || [], 30, idag);
+  const siste30 = (id: string) => siste30PerKort.get(id) || 0;
+  const alleSerie30 = dagSerie(dagRader || [], 30, idag);
+  const totalt30 = sum(alleSerie30);
+  // Første 30 dager etter at loggen startet: si fra at eldre trykk bare finnes i totalen
+  const loggErNy = dagerMellom(LOGG_START, idag) < 30;
+
   const filteredRedirects = redirects
     .filter(item => {
       if (!searchTerm) return true;
@@ -950,6 +978,9 @@ export default function App() {
     .sort((a, b) => {
       if (sortBy === 'clicks') {
         return (b.clicks || 0) - (a.clicks || 0);
+      }
+      if (sortBy === 'siste30') {
+        return siste30(b.id) - siste30(a.id) || (b.clicks || 0) - (a.clicks || 0);
       }
       if (sortBy === 'name') {
         return a.id.localeCompare(b.id);
@@ -1181,6 +1212,12 @@ export default function App() {
                   <dt className="text-sm text-muted">Trykk totalt</dt>
                   <dd className="text-3xl font-semibold tabular-nums tracking-tight">{totalClicks}</dd>
                 </div>
+                {harStatistikk && (
+                  <div>
+                    <dt className="text-sm text-muted">Siste 30 dager</dt>
+                    <dd className="text-3xl font-semibold tabular-nums tracking-tight">{totalt30}</dd>
+                  </div>
+                )}
                 {mostPopular && (
                   <div className="min-w-0">
                     <dt className="text-sm text-muted">Mest brukt</dt>
@@ -1190,6 +1227,20 @@ export default function App() {
                   </div>
                 )}
               </dl>
+
+              {harStatistikk && (
+                <div className="mt-8 max-w-3xl">
+                  <h2 className="text-sm font-medium text-muted">Trykk per dag, alle kort, siste 30 dager</h2>
+                  <div className="mt-6">
+                    <TrykkGraf serie={alleSerie30} beskrivelse="Trykk per dag, alle kort, siste 30 dager" />
+                  </div>
+                  {loggErNy && (
+                    <p className="mt-3 text-sm text-subtle">
+                      Trykk per dag telles fra {langDato(LOGG_START)}. Eldre trykk finnes bare i totalen.
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
 
             <section aria-labelledby="new-card-heading" className="border-t border-line pt-8">
@@ -1283,6 +1334,7 @@ export default function App() {
                   >
                     <option value="recent">Nyeste</option>
                     <option value="clicks">Flest trykk</option>
+                    {harStatistikk && <option value="siste30">Flest siste 30 dager</option>}
                     <option value="name">A–Å</option>
                   </select>
                 </div>
@@ -1303,7 +1355,10 @@ export default function App() {
                             <span className="block font-medium truncate">{displayName(item.id)}</span>
                             <span className="block font-mono text-xs text-subtle truncate">{item.id}</span>
                           </span>
-                          <span className="text-sm text-muted tabular-nums shrink-0">{item.clicks || 0} trykk</span>
+                          <span className="text-sm text-muted tabular-nums shrink-0 text-right">
+                            {item.clicks || 0} trykk
+                            {harStatistikk && <span className="block text-xs text-subtle">{siste30(item.id)} siste 30 d</span>}
+                          </span>
                         </div>
                         <div className="mt-2 h-1 rounded-full bg-line overflow-hidden" aria-hidden="true">
                           <div className="h-full rounded-full bg-accent" style={{ width: share(item.clicks) }} />
@@ -1334,6 +1389,7 @@ export default function App() {
                         <tr className="border-b border-line text-left text-muted">
                           <th scope="col" className="py-2.5 px-4 font-medium">Kort-ID</th>
                           <th scope="col" className="py-2.5 px-4 font-medium">Sender til</th>
+                          {harStatistikk && <th scope="col" className="py-2.5 px-4 font-medium text-right whitespace-nowrap">30 dager</th>}
                           <th scope="col" className="py-2.5 px-4 font-medium text-right">Trykk</th>
                           <th scope="col" className="py-2.5 px-4"><span className="sr-only">Handlinger</span></th>
                         </tr>
@@ -1350,6 +1406,9 @@ export default function App() {
                                 {shortUrl(item.google_url)}
                               </a>
                             </td>
+                            {harStatistikk && (
+                              <td className="py-3 px-4 text-right tabular-nums text-muted">{siste30(item.id)}</td>
+                            )}
                             <td className="py-3 px-4">
                               <div className="flex items-center justify-end gap-3">
                                 <div className="w-20 h-1 rounded-full bg-line overflow-hidden" aria-hidden="true">
@@ -1718,13 +1777,25 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-3 border-t border-line pt-4">
+                <div className="border-t border-line pt-4">
+                {harStatistikk && (
+                  <div className="mb-4">
+                    <p className="text-sm text-muted">
+                      Siste 30 dager: <span className="font-semibold tabular-nums text-ink">{siste30(editingItem.id)}</span>
+                    </p>
+                    <div className="mt-5">
+                      <TrykkGraf serie={dagSerie(dagRader || [], 30, idag, [editingItem.id])} hoyde={96} beskrivelse={`Trykk per dag for ${editingItem.id}, siste 30 dager`} />
+                    </div>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-3">
                   <p className="text-sm">
-                    <span className="text-muted">Trykk:</span> <span className="font-semibold tabular-nums">{editingItem.clicks || 0}</span>
+                    <span className="text-muted">Trykk totalt:</span> <span className="font-semibold tabular-nums">{editingItem.clicks || 0}</span>
                   </p>
                   <button type="button" onClick={() => handleResetClicks(editingItem)} disabled={!editingItem.clicks} className={btnGhost}>
                     <RotateCcw className="w-4 h-4" /> Nullstill trykk
                   </button>
+                </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-2">
